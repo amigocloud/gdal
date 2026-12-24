@@ -63,8 +63,10 @@ Authentication
 All the access permissions are defined by AmigoCloud backend.
 
 Authenticated access is obtained by specifying the API key given in the
-AmigoCloud dashboard web interface. It is specified with the :config:`AMIGOCLOUD_API_KEY`
-configuration option.
+AmigoCloud dashboard web interface. It is specified with, in order of
+precedence, the :oo:`AMIGOCLOUD_API_KEY` open option,
+``AMIGOCLOUD_API_KEY=value`` in the dataset name, or the
+:config:`AMIGOCLOUD_API_KEY` configuration option.
 
 Geometry
 --------
@@ -75,7 +77,7 @@ layer, following RFC 41.
 Filtering
 ---------
 
-The driver will forward any spatial filter set with
+The driver will forward the bounding box of any spatial filter set with
 :cpp:func:`OGRLayer::SetSpatialFilter` to the server. It also makes the same
 for attribute filters set with :cpp:func:`OGRLayer::SetAttributeFilter`.
 
@@ -107,22 +109,48 @@ The OGR FID is made of the first 15 hexadecimal digits of ``amigo_id``, the
 identifier of a row. For new features, the driver generates a random
 ``amigo_id``, unless this field is set.
 
-The above operations are by default issued to the server synchronously
-with the OGR API call. This however can cause performance penalties when
-issuing a lot of commands due to many client/server exchanges.
+Updates and deletions are sent to the server immediately. New features are kept
+in memory, and sent together when they reach the size set by
+:config:`AMIGOCLOUD_MAX_CHUNK_SIZE`, when the layer is read or updated, and when
+:cpp:func:`OGRLayer::SyncToDisk`, :cpp:func:`GDALDataset::FlushCache` or
+:cpp:func:`GDALDataset::Close` is called. Errors are reported at that time. If
+the server refuses a feature, none of those sent in the same request are
+inserted.
+
+Field names are converted to lowercase, and characters other than letters and
+digits are replaced by underscores. Geometries are converted to the type of the
+column: single geometries to multi ones, and 2D or 3D. Date-times with a known
+time zone are converted to UTC.
+
+Open options
+------------
+
+|about-open-options|
+The following open options are available:
+
+-  .. oo:: AMIGOCLOUD_API_KEY
+
+      API token.
+
+-  .. oo:: AMIGOCLOUD_API_URL
+      :default: https://app.amigocloud.com/api/v1
+      :since: 3.14
+
+      URL of the API, to use another server. It takes precedence over the
+      :config:`AMIGOCLOUD_API_URL` configuration option.
+
+-  .. oo:: OVERWRITE
+      :choices: YES, NO
+      :default: NO
+
+      Whether to delete all the rows of the dataset when it is opened. Only
+      possible in update mode, with a single dataset in ``datasets=``.
 
 Layer creation options
 ----------------------
 
 |about-layer-creation-options|
 The following layer creation options are available:
-
--  .. lco:: OVERWRITE
-      :choices: YES, NO
-      :default: NO
-
-      Whether to overwrite an existing table with
-      the layer name to be created.
 
 -  .. lco:: GEOMETRY_NULLABLE
       :choices: YES, NO
@@ -137,7 +165,7 @@ Configuration options
 The following configuration options are available:
 
 -  .. config:: AMIGOCLOUD_API_URL
-      :default: https://www.amigocloud.com/api/v1
+      :default: https://app.amigocloud.com/api/v1
 
       Can be used to point to another server.
 
@@ -254,5 +282,5 @@ Examples
 See Also
 --------
 
--  `AmigoCloud API Token management <https://www.amigocloud.com/accounts/tokens>`__
--  `AmigoCloud API Browser <https://www.amigocloud.com/api/v1/>`__
+-  `AmigoCloud API Token management <https://app.amigocloud.com/accounts/tokens>`__
+-  `AmigoCloud API Browser <https://app.amigocloud.com/api/v1/>`__
