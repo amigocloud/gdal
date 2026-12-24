@@ -749,3 +749,16 @@ def test_ogr_amigocloud_sql_reset_reading(server):
         assert lyr.GetFeatureCount() == 3
         assert [f["n"] for f in lyr] == [0, 1, 2]
         assert [f["n"] for f in lyr] == [0, 1, 2]
+
+
+def test_ogr_amigocloud_many_columns(server):
+
+    names = [f"a_rather_long_column_name_{i}" for i in range(150)]
+    dataset_id = server.add_dataset(
+        *(f"{name}:integer" for name in names), rows=[{names[149]: 5}]
+    )
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    f = lyr.GetNextFeature()
+    assert f[names[149]] == 5
+    assert lyr.GetFeature(f.GetFID())[names[149]] == 5

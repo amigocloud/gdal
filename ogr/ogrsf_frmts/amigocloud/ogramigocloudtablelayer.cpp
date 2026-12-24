@@ -138,7 +138,6 @@ OGRAmigoCloudTableLayer::GetLayerDefnInternal(CPL_UNUSED json_object *poObjIn)
     osBaseSQL.Printf("SELECT * FROM %s",
                      OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str());
     EstablishLayerDefn(osTableName, nullptr);
-    osBaseSQL = "";
 
     if (!osFIDColName.empty())
     {
@@ -183,34 +182,6 @@ OGRAmigoCloudTableLayer::GetLayerDefnInternal(CPL_UNUSED json_object *poObjIn)
             json_object_put(poObj);
         }
     }
-
-    if (!osFIDColName.empty())
-    {
-        osBaseSQL = "SELECT ";
-        osBaseSQL += OGRAMIGOCLOUDEscapeIdentifier(osFIDColName);
-    }
-    for (int i = 0; i < poFeatureDefn->GetGeomFieldCount(); i++)
-    {
-        if (osBaseSQL.empty())
-            osBaseSQL = "SELECT ";
-        else
-            osBaseSQL += ", ";
-        osBaseSQL += OGRAMIGOCLOUDEscapeIdentifier(
-            poFeatureDefn->GetGeomFieldDefn(i)->GetNameRef());
-    }
-    for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
-    {
-        if (osBaseSQL.empty())
-            osBaseSQL = "SELECT ";
-        else
-            osBaseSQL += ", ";
-        osBaseSQL += OGRAMIGOCLOUDEscapeIdentifier(
-            poFeatureDefn->GetFieldDefn(i)->GetNameRef());
-    }
-    if (osBaseSQL.empty())
-        osBaseSQL = "SELECT *";
-    osBaseSQL += " FROM ";
-    osBaseSQL += OGRAMIGOCLOUDEscapeIdentifier(osTableName);
 
     osSELECTWithoutWHERE = osBaseSQL;
 
