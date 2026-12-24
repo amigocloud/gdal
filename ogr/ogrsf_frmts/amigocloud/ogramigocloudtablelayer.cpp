@@ -1232,6 +1232,23 @@ OGRFeature *OGRAmigoCloudTableLayer::GetFeature(GIntBig nFeatureId)
 }
 
 /************************************************************************/
+/*                          CanCountOnServer()                          */
+/*                                                                      */
+/*      The spatial filter is applied to bounding boxes on the server,  */
+/*      and to the real shapes when reading. The result is the same     */
+/*      only for points in a rectangle.                                 */
+/************************************************************************/
+
+bool OGRAmigoCloudTableLayer::CanCountOnServer() const
+{
+    return m_poFilterGeom == nullptr ||
+           (m_bFilterIsEnvelope &&
+            m_iGeomFieldFilter < poFeatureDefn->GetGeomFieldCount() &&
+            wkbFlatten(poFeatureDefn->GetGeomFieldDefn(m_iGeomFieldFilter)
+                           ->GetType()) == wkbPoint);
+}
+
+/************************************************************************/
 /*                          GetFeatureCount()                           */
 /************************************************************************/
 
@@ -1243,6 +1260,9 @@ GIntBig OGRAmigoCloudTableLayer::GetFeatureCount(int bForce)
     FlushDeferredInsert();
 
     GetLayerDefn();
+
+    if (!CanCountOnServer())
+        return OGRAmigoCloudLayer::GetFeatureCount(bForce);
 
     CPLString osSQL(
         CPLSPrintf("SELECT COUNT(*) FROM %s",
@@ -1378,7 +1398,10 @@ bool OGRAmigoCloudTableLayer::TestCapability(const char *pszCap) const
 
 {
     if (EQUAL(pszCap, OLCFastFeatureCount))
-        return TRUE;
+    {
+        GetLayerDefn();
+        return CanCountOnServer();
+    }
     if (EQUAL(pszCap, OLCFastGetExtent))
         return TRUE;
     if (EQUAL(pszCap, OLCRandomRead))

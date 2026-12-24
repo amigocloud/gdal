@@ -1742,3 +1742,28 @@ def test_ogr_amigocloud_api_url(server):
     with gdal.config_option("AMIGOCLOUD_API_URL", "http://127.0.0.1:1/api/v1"):
         ds = open_dataset(dataset_id, open_options={"AMIGOCLOUD_API_URL": server.url})
         assert ds.GetLayer(0).GetFeatureCount() == 1
+
+
+@pytest.mark.require_geos
+def test_ogr_amigocloud_count_with_spatial_filter(server):
+
+    points = [{"geom": ewkb(f"POINT ({x} {y})")} for x in range(5) for y in range(5)]
+    ds = open_dataset(server.add_dataset("geom:geometry:POINT", rows=points))
+    lyr = ds.GetLayer(0)
+    assert lyr.TestCapability(ogr.OLCFastFeatureCount)
+
+    lyr.SetSpatialFilterRect(0.5, 0.5, 2.5, 2.5)
+    assert lyr.TestCapability(ogr.OLCFastFeatureCount)
+    assert lyr.GetFeatureCount() == len(list(lyr)) == 4
+
+    # Triangle
+    lyr.SetSpatialFilter(ogr.CreateGeometryFromWkt("POLYGON ((0 0,0 4,4 0,0 0))"))
+    assert not lyr.TestCapability(ogr.OLCFastFeatureCount)
+    assert lyr.GetFeatureCount() == len(list(lyr)) == 15
+
+    # The bounding box of the line intersects the rectangle, but not the line
+    line = [{"geom": ewkb("LINESTRING (0 0,0 10,10 10)")}]
+    ds = open_dataset(server.add_dataset("geom:geometry:LINESTRING", rows=line))
+    lyr = ds.GetLayer(0)
+    lyr.SetSpatialFilterRect(5, 1, 6, 2)
+    assert lyr.GetFeatureCount() == len(list(lyr)) == 0

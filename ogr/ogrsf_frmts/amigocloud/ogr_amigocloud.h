@@ -126,6 +126,7 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     std::string osLastAmigoId;  // of the last row read
 
     void BuildWhere();
+    bool CanCountOnServer() const;
     void ReadSchema();
     std::string GetAmigoId(GIntBig nFID);
     OGRErr RunUpdateOrDelete(const char *pszSQL);
