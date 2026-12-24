@@ -1179,3 +1179,38 @@ def test_ogr_amigocloud_create_schema(server):
     schema = dataset["schema"]
     assert [c.get("default") for c in schema[:3]] == ['it\'s "5"', "5", None]
     assert [c["nullable"] for c in schema[:4]] == [True, True, True, False]
+
+
+@pytest.mark.parametrize("srs", ["EPSG:32633", "EPSG:4269", "+proj=laea +lat_0=5"])
+def test_ogr_amigocloud_create_layer_other_srs(server, srs):
+
+    with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        with pytest.raises(Exception, match="-t_srs EPSG:4326"):
+            ds.CreateLayer("new", osr.SpatialReference(srs), ogr.wkbPoint)
+        ds.CreateLayer("no_geom", osr.SpatialReference(srs), ogr.wkbNone)
+
+
+@pytest.mark.parametrize(
+    "srs", ["EPSG:4326", "OGC:CRS84", "ESRI:GCS_WGS_1984", "+proj=longlat +datum=WGS84"]
+)
+def test_ogr_amigocloud_create_layer_wgs84(server, srs):
+
+    if srs == "ESRI:GCS_WGS_1984":
+        srs = (
+            'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137,'
+            '298.257223563]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]]'
+        )
+    with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        lyr = ds.CreateLayer("new", osr.SpatialReference(srs), ogr.wkbPoint)
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (1 2)"))
+        lyr.CreateFeature(f)
+    (dataset_id,) = server.datasets
+    assert server.rows(dataset_id)[0]["wkb_geometry"] == ewkb("POINT (1 2)")
+
+
+def test_ogr_amigocloud_create_layer_without_srs(server):
+
+    with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        with gdaltest.error_raised(gdal.CE_Warning, match="no coordinate system"):
+            ds.CreateLayer("new", geom_type=ogr.wkbPoint)

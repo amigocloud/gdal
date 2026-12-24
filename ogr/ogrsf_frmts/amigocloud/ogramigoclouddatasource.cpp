@@ -396,6 +396,31 @@ OGRAmigoCloudDataSource::ICreateLayer(const char *pszNameIn,
     const auto poSpatialRef =
         poGeomFieldDefn ? poGeomFieldDefn->GetSpatialRef() : nullptr;
 
+    if (eGType != wkbNone && poSpatialRef == nullptr)
+    {
+        CPLError(CE_Warning, CPLE_AppDefined,
+                 "Layer %s has no coordinate system. Its coordinates are "
+                 "assumed to be WGS 84 longitudes and latitudes.",
+                 pszNameIn);
+    }
+    else if (eGType != wkbNone)
+    {
+        OGRSpatialReference oWGS84;
+        oWGS84.importFromEPSG(4326);
+        const char *const apszOptions[] = {
+            "IGNORE_DATA_AXIS_TO_SRS_AXIS_MAPPING=YES",
+            "CRITERION=EQUIVALENT_EXCEPT_AXIS_ORDER_GEOGCRS", nullptr};
+        if (!oWGS84.IsSame(poSpatialRef, apszOptions))
+        {
+            CPLError(CE_Failure, CPLE_NotSupported,
+                     "Datasets can only be created in EPSG:4326. Reproject "
+                     "layer %s first, for example with the -t_srs EPSG:4326 "
+                     "option of ogr2ogr.",
+                     pszNameIn);
+            return nullptr;
+        }
+    }
+
     CPLString osName(pszNameIn);
     OGRAmigoCloudTableLayer *poLayer =
         new OGRAmigoCloudTableLayer(this, osName);

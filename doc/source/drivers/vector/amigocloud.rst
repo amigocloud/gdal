@@ -80,6 +80,10 @@ Write support
 
 Dataset creation and deletion is possible.
 
+Datasets are always stored in EPSG:4326, with coordinates in longitude, latitude
+order. Layers in another coordinate system must be reprojected first, for
+example with the ``-t_srs EPSG:4326`` option of :program:`ogr2ogr`.
+
 Write support is only enabled when the datasource is opened in update
 mode.
 
