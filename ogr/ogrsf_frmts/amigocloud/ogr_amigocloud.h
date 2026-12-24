@@ -124,7 +124,8 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
 
     int bDeferredCreation;
     bool bCreationFailed = false;
-    int nMaxChunkSize;
+    size_t nMaxChunkSize;
+    size_t nDeferredSize = 0;  // of vsDeferredInsertChangesets, in bytes
 
     std::string osLastAmigoId;  // of the last row read
 

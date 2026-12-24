@@ -236,9 +236,11 @@ OGRAmigoCloudTableLayer::OGRAmigoCloudTableLayer(
     osTableName = CPLString("dataset_") + osDatasetId;
     SetDescription(osDatasetId);
     osName = osDatasetId;
-    nMaxChunkSize =
-        atoi(CPLGetConfigOption("AMIGOCLOUD_MAX_CHUNK_SIZE", "15")) * 1024 *
-        1024;
+    nMaxChunkSize = static_cast<size_t>(
+        std::clamp(
+            CPLAtof(CPLGetConfigOption("AMIGOCLOUD_MAX_CHUNK_SIZE", "15")), 0.0,
+            1024.0) *
+        1024 * 1024);
 }
 
 /************************************************************************/
@@ -592,6 +594,7 @@ OGRErr OGRAmigoCloudTableLayer::FlushDeferredInsert()
     }
 
     vsDeferredInsertChangesets.clear();
+    nDeferredSize = 0;
     nNextFID = -1;
     return eErr;
 }
@@ -798,10 +801,11 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
     if (vsDeferredInsertChangesets.empty())
         osFirstDeferredAmigoId = amigo_id_value;
     vsDeferredInsertChangesets.push_back(record.str());
+    nDeferredSize += vsDeferredInsertChangesets.back().size();
 
     poFeature->SetFID(RegisterAmigoId(amigo_id_value));
 
-    return OGRERR_NONE;
+    return nDeferredSize >= nMaxChunkSize ? FlushDeferredInsert() : OGRERR_NONE;
 }
 
 /************************************************************************/

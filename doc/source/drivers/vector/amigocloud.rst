@@ -143,6 +143,13 @@ The following configuration options are available:
 
       How long to wait for the server to create a dataset or insert features.
 
+-  .. config:: AMIGOCLOUD_MAX_CHUNK_SIZE
+      :choices: <megabytes>
+      :default: 15
+
+      New features are kept in memory, and sent to the server when they reach
+      this size.
+
 -  .. config:: AMIGOCLOUD_PAGE_SIZE
       :choices: <integer>
       :default: 1000

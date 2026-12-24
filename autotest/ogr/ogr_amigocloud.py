@@ -1552,3 +1552,31 @@ def test_ogr_amigocloud_connection_reused(server):
     assert server.connections == 2
     with ds.ExecuteSQL("SELECT 1 AS n") as lyr:
         assert lyr.GetNextFeature()["n"] == 1
+
+
+def test_ogr_amigocloud_insert_in_chunks(server):
+
+    dataset_id = server.add_dataset("name:string", "n:integer")
+    with gdal.config_option("AMIGOCLOUD_MAX_CHUNK_SIZE", "0.01"):
+        ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    f = ogr.Feature(lyr.GetLayerDefn())
+    for i in range(35):
+        f["name"] = "x" * 1000
+        f["n"] = i
+        lyr.CreateFeature(f)
+    assert len(server.sent("POST")) == 3
+    assert ds.Close() == gdal.CE_None
+    assert len(server.sent("POST")) == 4
+    assert sorted(row["n"] for row in server.rows(dataset_id)) == list(range(35))
+
+
+def test_ogr_amigocloud_insert_chunk_refused(server):
+
+    dataset_id = server.add_dataset("n:integer")
+    with gdal.config_option("AMIGOCLOUD_MAX_CHUNK_SIZE", "0"):
+        ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    server.reply_once("POST", "/submit_change", 403, {"error": "denied"})
+    with pytest.raises(Exception, match=r"1 feature\(s\) could not be inserted"):
+        lyr.CreateFeature(ogr.Feature(lyr.GetLayerDefn()))
