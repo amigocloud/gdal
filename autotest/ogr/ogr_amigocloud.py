@@ -1131,3 +1131,26 @@ def test_ogr_amigocloud_copy_several_layers(server):
         (dataset["name"], len(server.rows(dataset_id)))
         for dataset_id, dataset in server.datasets.items()
     ] == [("a", 1), ("b", 2)]
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("NAME", "name"),
+        ("A\u00d1O", "a\u00f1o"),
+        ("with space", "with_space"),
+        ("a-b.c'd\"e", "a_b_c_d_e"),
+        ("\u65e5\u672c", "\u65e5\u672c"),
+    ],
+)
+def test_ogr_amigocloud_launder_field_name(server, name, expected):
+
+    with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        lyr = ds.CreateLayer("new", geom_type=ogr.wkbNone)
+        lyr.CreateField(ogr.FieldDefn(name, ogr.OFTInteger))
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f[0] = 5
+        lyr.CreateFeature(f)
+    ((dataset_id, dataset),) = server.datasets.items()
+    assert dataset["schema"][0]["name"] == expected
+    assert server.rows(dataset_id)[0][expected] == 5

@@ -418,6 +418,40 @@ OGRErr OGRAmigoCloudTableLayer::FlushDeferredInsert()
 }
 
 /************************************************************************/
+/*                          LaunderFieldName()                          */
+/*                                                                      */
+/*      The server only accepts letters, digits and underscores, and    */
+/*      converts names to lowercase.                                    */
+/************************************************************************/
+
+static CPLString LaunderFieldName(const char *pszName)
+{
+    char *pszLaundered = OGRPGCommonLaunderName(pszName, "AMIGOCLOUD", false);
+    CPLString osName(pszLaundered);
+    CPLFree(pszLaundered);
+
+    for (size_t i = 0; i < osName.size(); ++i)
+    {
+        const unsigned char ch = static_cast<unsigned char>(osName[i]);
+        if (ch < 128)
+        {
+            if (!isalnum(ch))
+                osName[i] = '_';
+        }
+        else if (ch == 0xC3 && i + 1 < osName.size())
+        {
+            // Accented uppercase letters, from U+00C0 to U+00DE. 0x97 is the
+            // multiplication sign.
+            ++i;
+            const unsigned char ch2 = static_cast<unsigned char>(osName[i]);
+            if (ch2 <= 0x9E && ch2 != 0x97)
+                osName[i] = static_cast<char>(ch2 + 0x20);
+        }
+    }
+    return osName;
+}
+
+/************************************************************************/
 /*                            CreateField()                             */
 /************************************************************************/
 
@@ -434,6 +468,7 @@ OGRErr OGRAmigoCloudTableLayer::CreateField(const OGRFieldDefn *poFieldIn,
     }
 
     OGRFieldDefn oField(poFieldIn);
+    oField.SetName(LaunderFieldName(oField.GetNameRef()));
     /* -------------------------------------------------------------------- */
     /*      Create the new field.                                           */
     /* -------------------------------------------------------------------- */
