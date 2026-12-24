@@ -85,7 +85,7 @@ int OGRAmigoCloudResultLayer::IsOK()
 {
     CPLErrorReset();
     poFirstFeature = GetNextFeature();
-    return CPLGetLastErrorType() == 0;
+    return CPLGetLastErrorType() < CE_Failure;
 }
 
 /************************************************************************/

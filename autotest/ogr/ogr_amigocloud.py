@@ -1425,3 +1425,17 @@ def test_ogr_amigocloud_write_geometry_type(server, column_type, wkt, expected):
     else:
         assert ret == ogr.OGRERR_NONE
     assert stored() == [expected]
+
+
+def test_ogr_amigocloud_warning_during_query(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    busy = 503, {"detail": "busy"}
+    with gdal.config_options(
+        {"GDAL_HTTP_MAX_RETRY": "1", "GDAL_HTTP_RETRY_DELAY": "0.01"}
+    ), gdal.quiet_errors():
+        server.reply_once("GET", "/sql", *busy)
+        ds = open_dataset(dataset_id)
+        server.reply_once("GET", "/sql", *busy)
+        with ds.ExecuteSQL(f"SELECT n FROM dataset_{dataset_id}") as lyr:
+            assert [f["n"] for f in lyr] == [1]
