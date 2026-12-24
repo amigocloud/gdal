@@ -1467,3 +1467,30 @@ def test_ogr_amigocloud_token_not_in_messages(server):
     assert any("Retrying" in message for message in messages)
     assert any("Fetch(" in message for message in messages)
     assert not [message for message in messages if TOKEN in message]
+
+
+def test_ogr_amigocloud_retry(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    lyr.GetLayerDefn()
+    busy = 503, {"detail": "busy"}
+    with gdal.config_option("GDAL_HTTP_RETRY_DELAY", "0.01"), gdal.quiet_errors():
+        for _ in range(3):
+            server.reply_once("GET", "/sql", *busy)
+        assert lyr.GetFeatureCount() == 1
+
+        # Changes are not sent twice
+        fid = lyr.GetNextFeature().GetFID()
+        server.reply_once("POST", "/sql", *busy)
+        server.requests.clear()
+        with pytest.raises(Exception, match="busy"):
+            lyr.DeleteFeature(fid)
+        assert len(server.sent("POST")) == 1
+
+        # The configuration options of the user are respected
+        with gdal.config_option("GDAL_HTTP_MAX_RETRY", "0"):
+            server.reply_once("GET", "/sql", *busy)
+            with pytest.raises(Exception, match="busy"):
+                ds.ExecuteSQL("SELECT 1")

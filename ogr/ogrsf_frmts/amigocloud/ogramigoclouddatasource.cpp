@@ -570,6 +570,15 @@ CPLHTTPResult *OGRAmigoCloudDataSource::Fetch(const char *pszURL,
     CPLStringList aosOptions(papszOptions);
     aosOptions.AddString(GetUserAgentOption().c_str());
 
+    // Options take precedence over configuration options, so only set those
+    // that the user has not configured.
+    if (CPLGetConfigOption("GDAL_HTTP_CONNECTTIMEOUT", nullptr) == nullptr)
+        aosOptions.SetNameValue("CONNECTTIMEOUT", "30");
+    const bool bIsGET = aosOptions.FetchNameValue("POSTFIELDS") == nullptr &&
+                        aosOptions.FetchNameValue("CUSTOMREQUEST") == nullptr;
+    if (bIsGET && CPLGetConfigOption("GDAL_HTTP_MAX_RETRY", nullptr) == nullptr)
+        aosOptions.SetNameValue("MAX_RETRY", "3");
+
     MaskTokenHandlerData sData;
     sData.osToken = osAPIKey;
     CPLHTTPResult *psResult = nullptr;

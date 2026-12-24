@@ -154,6 +154,11 @@ The following configuration options are available:
 
       See usage examples.
 
+Requests that read data are sent again up to 3 times if the server is busy, and
+the connection timeout is 30 seconds. This can be changed with the
+:config:`GDAL_HTTP_MAX_RETRY`, :config:`GDAL_HTTP_RETRY_DELAY` and
+:config:`GDAL_HTTP_CONNECTTIMEOUT` configuration options.
+
 Examples
 --------
 
