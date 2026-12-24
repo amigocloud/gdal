@@ -640,3 +640,25 @@ def test_ogr_amigocloud_delete_missing_feature(server):
     assert not server.rows(dataset_id)
     with gdaltest.disable_exceptions():
         assert lyr.DeleteFeature(fid) == ogr.OGRERR_NON_EXISTING_FEATURE
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_ogr_amigocloud_refused_by_server(server, status):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    fid = lyr.GetNextFeature().GetFID()
+    refused = {"error": "permission denied"}
+    with gdaltest.disable_exceptions(), gdal.quiet_errors():
+        server.reply_once("POST", "/sql", status, refused)
+        assert lyr.DeleteFeature(fid) == ogr.OGRERR_FAILURE
+        assert "permission denied" in gdal.GetLastErrorMsg()
+
+        server.reply_once("GET", "/sql", status, refused)
+        assert lyr.CreateField(ogr.FieldDefn("new")) == ogr.OGRERR_FAILURE
+        assert lyr.GetLayerDefn().GetFieldIndex("new") == -1
+
+        if status != 200:
+            server.reply_once("DELETE", f"/datasets/{dataset_id}", status, refused)
+            assert ds.DeleteLayer(0) == ogr.OGRERR_FAILURE

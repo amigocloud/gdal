@@ -1079,9 +1079,7 @@ bool OGRAmigoCloudTableLayer::IsDatasetExists()
         << "/users/0/projects/" + std::string(poDS->GetProjectId()) +
                "/datasets/" + osDatasetId;
     json_object *result = poDS->RunGET(url.str().c_str());
-    if (result == nullptr)
-        return false;
-
+    if (result != nullptr)
     {
         int type = json_object_get_type(result);
         if (type == json_type_object)

@@ -509,7 +509,8 @@ json_object *OGRAmigoCloudDataSource::RunPOST(const char *pszURL,
         CPLDebug("AMIGOCLOUD", "RunPOST Error Status:%d", psResult->nStatus);
     }
 
-    if (psResult->pabyData == nullptr)
+    if (psResult->pszErrBuf != nullptr || psResult->nStatus != 0 ||
+        psResult->pabyData == nullptr)
     {
         CPLHTTPDestroyResult(psResult);
         return nullptr;
@@ -535,15 +536,15 @@ json_object *OGRAmigoCloudDataSource::RunPOST(const char *pszURL,
                 json_object_array_length(poError) > 0)
             {
                 poError = json_object_array_get_idx(poError, 0);
-                if (poError != nullptr &&
-                    json_object_get_type(poError) == json_type_string)
-                {
-                    CPLError(CE_Failure, CPLE_AppDefined,
-                             "Error returned by server : %s",
-                             json_object_get_string(poError));
-                    json_object_put(poObj);
-                    return nullptr;
-                }
+            }
+            if (poError != nullptr &&
+                json_object_get_type(poError) == json_type_string)
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Error returned by server : %s",
+                         json_object_get_string(poError));
+                json_object_put(poObj);
+                return nullptr;
             }
             json_object *poJob = CPL_json_object_object_get(poObj, "job");
             if (poJob != nullptr)
@@ -678,9 +679,10 @@ bool OGRAmigoCloudDataSource::RunDELETE(const char *pszURL)
     {
         CPLDebug("AMIGOCLOUD", "DELETE Error Status:%d", psResult->nStatus);
     }
+    const bool bOK = psResult->pszErrBuf == nullptr && psResult->nStatus == 0;
     CPLHTTPDestroyResult(psResult);
 
-    return true;
+    return bOK;
 }
 
 /************************************************************************/
@@ -730,7 +732,8 @@ json_object *OGRAmigoCloudDataSource::RunGET(const char *pszURL)
         CPLDebug("AMIGOCLOUD", "RunGET Error Status:%d", psResult->nStatus);
     }
 
-    if (psResult->pabyData == nullptr)
+    if (psResult->pszErrBuf != nullptr || psResult->nStatus != 0 ||
+        psResult->pabyData == nullptr)
     {
         CPLHTTPDestroyResult(psResult);
         return nullptr;
@@ -758,15 +761,15 @@ json_object *OGRAmigoCloudDataSource::RunGET(const char *pszURL)
                 json_object_array_length(poError) > 0)
             {
                 poError = json_object_array_get_idx(poError, 0);
-                if (poError != nullptr &&
-                    json_object_get_type(poError) == json_type_string)
-                {
-                    CPLError(CE_Failure, CPLE_AppDefined,
-                             "Error returned by server : %s",
-                             json_object_get_string(poError));
-                    json_object_put(poObj);
-                    return nullptr;
-                }
+            }
+            if (poError != nullptr &&
+                json_object_get_type(poError) == json_type_string)
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "Error returned by server : %s",
+                         json_object_get_string(poError));
+                json_object_put(poObj);
+                return nullptr;
             }
         }
         else
