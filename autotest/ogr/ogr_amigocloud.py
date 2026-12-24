@@ -17,6 +17,7 @@ import re
 import sqlite3
 import struct
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -1494,3 +1495,13 @@ def test_ogr_amigocloud_retry(server):
             server.reply_once("GET", "/sql", *busy)
             with pytest.raises(Exception, match="busy"):
                 ds.ExecuteSQL("SELECT 1")
+
+
+def test_ogr_amigocloud_retry_delay(server):
+
+    ds = open_dataset(server.add_dataset("n:integer"))
+    server.reply_once("GET", "/sql", 503, {"detail": "busy"})
+    start = time.time()
+    with gdal.quiet_errors():
+        assert ds.GetLayer(0).GetFeatureCount() == 0
+    assert time.time() - start < 10

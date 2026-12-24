@@ -578,6 +578,10 @@ CPLHTTPResult *OGRAmigoCloudDataSource::Fetch(const char *pszURL,
                         aosOptions.FetchNameValue("CUSTOMREQUEST") == nullptr;
     if (bIsGET && CPLGetConfigOption("GDAL_HTTP_MAX_RETRY", nullptr) == nullptr)
         aosOptions.SetNameValue("MAX_RETRY", "3");
+    // Seconds before the first retry. It grows for the next ones. The default
+    // of GDAL is 30.
+    if (CPLGetConfigOption("GDAL_HTTP_RETRY_DELAY", nullptr) == nullptr)
+        aosOptions.SetNameValue("RETRY_DELAY", "1");
 
     MaskTokenHandlerData sData;
     sData.osToken = osAPIKey;
