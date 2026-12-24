@@ -96,11 +96,6 @@ class OGRAmigoCloudLayer CPL_NON_FINAL : public OGRLayer
     virtual OGRFeatureDefn *GetLayerDefnInternal(json_object *poObjIn) = 0;
     virtual json_object *FetchNewFeatures(GIntBig iNext);
 
-    const char *GetFIDColumn() const override
-    {
-        return osFIDColName.c_str();
-    }
-
     bool TestCapability(const char *) const override;
 
     GDALDataset *GetDataset() override;

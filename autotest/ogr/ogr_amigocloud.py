@@ -1705,3 +1705,15 @@ def test_ogr_amigocloud_empty_dataset_id(server, ids):
     ids = ids.format(server.add_dataset("n:integer"), server.add_dataset("n:integer"))
     with pytest.raises(Exception, match="Empty dataset ID"):
         ogr.Open(f"AMIGOCLOUD:1234 datasets={ids}")
+
+
+def test_ogr_amigocloud_export_amigo_id(server, tmp_vsimem):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}, {"n": 2}])
+    ds = open_dataset(dataset_id)
+    assert ds.GetLayer(0).GetFIDColumn() == ""
+    if gdal.GetDriverByName("GPKG") is None:
+        pytest.skip("GPKG driver not available")
+    with gdal.VectorTranslate(tmp_vsimem / "out.gpkg", ds, format="GPKG") as out_ds:
+        exported = {f["amigo_id"]: f["n"] for f in out_ds.GetLayer(0)}
+    assert exported == {row["amigo_id"]: row["n"] for row in server.rows(dataset_id)}
