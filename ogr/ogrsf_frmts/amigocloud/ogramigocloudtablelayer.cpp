@@ -457,6 +457,11 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
             {
                 record << "\"" << OGRAMIGOCLOUDJsonEncode(value) << "\"";
             }
+            else if (poFeatureDefn->GetFieldDefn(i)->GetSubType() ==
+                     OFSTBoolean)
+            {
+                record << (poFeature->GetFieldAsInteger(i) ? "true" : "false");
+            }
             else
                 record << OGRAMIGOCLOUDJsonEncode(value);
         }

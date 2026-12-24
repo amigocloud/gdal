@@ -852,3 +852,16 @@ def test_ogr_amigocloud_sql_srs(server, suffix):
     ds = open_dataset(dataset_id)
     with ds.ExecuteSQL(f"SELECT * FROM dataset_{dataset_id}{suffix}") as lyr:
         assert lyr.GetSpatialRef().GetAuthorityCode(None) == "4326"
+
+
+def test_ogr_amigocloud_insert_boolean(server):
+
+    dataset_id = server.add_dataset("b:boolean", "n:integer")
+    with open_dataset(dataset_id, update=True) as ds:
+        for value in (1, 0, None):
+            f = ogr.Feature(ds.GetLayer(0).GetLayerDefn())
+            f["b"] = value
+            f["n"] = 5
+            ds.GetLayer(0).CreateFeature(f)
+    assert [row["b"] for row in server.rows(dataset_id)] == [True, False, None]
+    assert [row["n"] for row in server.rows(dataset_id)] == [5, 5, 5]
