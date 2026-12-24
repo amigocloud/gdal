@@ -911,3 +911,26 @@ def test_ogr_amigocloud_write_empty_point(server):
         f = lyr.GetNextFeature()
         assert f["n"] == 1
         assert f.GetGeometryRef().ExportToWkt() == "POINT EMPTY"
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("2024/07/01 01:00:00.250+0530", "2024-06-30 19:30:00.250+00"),
+        ("2024/12/31 22:00:00-05", "2025-01-01 03:00:00.000+00"),
+        ("2024/07/01 10:00:00", "2024/07/01 10:00:00"),
+    ],
+)
+def test_ogr_amigocloud_time_zone(server, value, expected):
+
+    dataset_id = server.add_dataset("t:datetime", "n:integer")
+    with open_dataset(dataset_id, update=True) as ds:
+        lyr = ds.GetLayer(0)
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["t"] = value
+        lyr.CreateFeature(f)
+        f = lyr.GetNextFeature()
+        assert [row["t"] for row in server.rows(dataset_id)] == [expected]
+        f["t"] = value
+        lyr.SetFeature(f)
+        assert [row["t"] for row in server.rows(dataset_id)] == [expected]

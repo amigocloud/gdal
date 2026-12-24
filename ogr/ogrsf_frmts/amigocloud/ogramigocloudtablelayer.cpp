@@ -12,6 +12,7 @@
 
 #include "cpl_multiproc.h"  // CPLSleep()
 
+#include "cpl_time.h"
 #include "ogr_amigocloud.h"
 #include "ogr_p.h"
 #include "ogr_pgdump.h"
@@ -111,6 +112,40 @@ static std::string FormatReal(double dfValue)
     if (CPLAtof(osValue.c_str()) != dfValue)
         osValue = CPLSPrintf("%.17g", dfValue);
     return osValue;
+}
+
+/************************************************************************/
+/*                          GetFieldAsText()                            */
+/*                                                                      */
+/*      Same as OGRFeature::GetFieldAsString(), but in UTC for a date   */
+/*      with a known time zone. The server ignores the time zone.       */
+/************************************************************************/
+
+static std::string GetFieldAsText(const OGRFeature *poFeature, int iField)
+{
+    int nTZFlag = 0;
+    float fSecond = 0;
+    struct tm brokendown = {};
+    if (poFeature->GetFieldDefnRef(iField)->GetType() != OFTDateTime ||
+        !poFeature->GetFieldAsDateTime(iField, &brokendown.tm_year,
+                                       &brokendown.tm_mon, &brokendown.tm_mday,
+                                       &brokendown.tm_hour, &brokendown.tm_min,
+                                       &fSecond, &nTZFlag) ||
+        nTZFlag <= OGR_TZFLAG_MIXED_TZ)
+    {
+        return poFeature->GetFieldAsString(iField);
+    }
+
+    brokendown.tm_year -= 1900;
+    brokendown.tm_mon -= 1;
+    // One unit of the flag is 15 minutes
+    CPLUnixTimeToYMDHMS(CPLYMDHMSToUnixTime(&brokendown) -
+                            (nTZFlag - OGR_TZFLAG_UTC) * 15 * 60,
+                        &brokendown);
+    return CPLSPrintf("%04d-%02d-%02d %02d:%02d:%06.3f+00",
+                      brokendown.tm_year + 1900, brokendown.tm_mon + 1,
+                      brokendown.tm_mday, brokendown.tm_hour, brokendown.tm_min,
+                      fSecond);
 }
 
 /************************************************************************/
@@ -453,7 +488,7 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
     for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
     {
         std::string name = poFeatureDefn->GetFieldDefn(i)->GetNameRef();
-        std::string value = poFeature->GetFieldAsString(i);
+        std::string value = GetFieldAsText(poFeature, i);
 
         if (name == "amigo_id")
         {
@@ -603,7 +638,7 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
                 {
                     osSQL += "'";
                     osSQL += OGRAMIGOCLOUDEscapeLiteral(
-                        poFeature->GetFieldAsString(i));
+                        GetFieldAsText(poFeature, i).c_str());
                     osSQL += "'";
                 }
                 else if ((eType == OFTInteger || eType == OFTInteger64) &&
