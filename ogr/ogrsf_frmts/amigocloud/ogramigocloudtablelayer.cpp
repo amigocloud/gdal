@@ -404,6 +404,9 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
         if (poGeom == nullptr)
             continue;
 
+        if (counter > 0)
+            record << ",";
+
         record << "\""
                << OGRAMIGOCLOUDJsonEncode(
                       poFeatureDefn->GetGeomFieldDefn(i)->GetNameRef())

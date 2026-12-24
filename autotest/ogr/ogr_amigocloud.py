@@ -776,3 +776,16 @@ def test_ogr_amigocloud_filter_on_second_geometry(server):
     lyr.SetSpatialFilterRect(1, 49, 49, 51, 51)
     assert lyr.GetFeatureCount() == 1
     assert len([f for f in lyr]) == 1
+
+
+def test_ogr_amigocloud_insert_two_geometries(server):
+
+    dataset_id = server.add_dataset("a:geometry:POINT", "b:geometry:POINT")
+    with open_dataset(dataset_id, update=True) as ds:
+        f = ogr.Feature(ds.GetLayer(0).GetLayerDefn())
+        f.SetGeomField(0, ogr.CreateGeometryFromWkt("POINT (1 2)"))
+        f.SetGeomField(1, ogr.CreateGeometryFromWkt("POINT (3 4)"))
+        ds.GetLayer(0).CreateFeature(f)
+    (row,) = server.rows(dataset_id)
+    assert row["a"] == ewkb("POINT (1 2)")
+    assert row["b"] == ewkb("POINT (3 4)")
