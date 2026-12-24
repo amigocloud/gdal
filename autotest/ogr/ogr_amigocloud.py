@@ -1686,3 +1686,14 @@ def test_ogr_amigocloud_unexpected_row(server):
         assert lyr.GetNextFeature()["n"] == 1
         with pytest.raises(Exception, match="Unexpected row"):
             lyr.GetNextFeature()
+
+
+def test_ogr_amigocloud_json_values(server):
+
+    values = [{"a": [1, "\u00e9"]}, [1, 2], None]
+    rows = [{"j": json.dumps(value), "n": i} for i, value in enumerate(values)]
+    dataset_id = server.add_dataset("j:json", "n:integer", rows=rows)
+    ds = open_dataset(dataset_id)
+    for f in ds.GetLayer(0):
+        value = values[f["n"]]
+        assert (f["j"] and json.loads(f["j"])) == value

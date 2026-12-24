@@ -150,6 +150,12 @@ OGRFeature *OGRAmigoCloudLayer::BuildFeature(json_object *poRowObj)
             {
                 poFeature->SetField(i, json_object_get_double(poVal));
             }
+            else
+            {
+                // Object or array
+                poFeature->SetField(i, json_object_to_json_string_ext(
+                                           poVal, JSON_C_TO_STRING_PLAIN));
+            }
         }
 
         for (int i = 0; i < poFeatureDefn->GetGeomFieldCount(); i++)
