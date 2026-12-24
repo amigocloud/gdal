@@ -232,13 +232,15 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
     }
 
     osAPIKey =
-        CSLFetchNameValueDef(papszOpenOptionsIn, "AMIGOCLOUD_API_KEY",
-                             CPLGetConfigOption("AMIGOCLOUD_API_KEY", ""));
-
+        CSLFetchNameValueDef(papszOpenOptionsIn, "AMIGOCLOUD_API_KEY", "");
     if (osAPIKey.empty())
     {
         osAPIKey =
             OGRAMIGOCLOUDGetOptionValue(pszFilename, "AMIGOCLOUD_API_KEY");
+    }
+    if (osAPIKey.empty())
+    {
+        osAPIKey = CPLGetConfigOption("AMIGOCLOUD_API_KEY", "");
     }
     if (osAPIKey.empty())
     {

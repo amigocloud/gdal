@@ -1717,3 +1717,20 @@ def test_ogr_amigocloud_export_amigo_id(server, tmp_vsimem):
     with gdal.VectorTranslate(tmp_vsimem / "out.gpkg", ds, format="GPKG") as out_ds:
         exported = {f["amigo_id"]: f["n"] for f in out_ds.GetLayer(0)}
     assert exported == {row["amigo_id"]: row["n"] for row in server.rows(dataset_id)}
+
+
+@pytest.mark.parametrize(
+    "option,connection,config",
+    [(TOKEN, "wrong", "wrong"), (None, TOKEN, "wrong"), (None, None, TOKEN)],
+)
+def test_ogr_amigocloud_api_key(server, option, connection, config):
+
+    name = f"AMIGOCLOUD:1234 datasets={server.add_dataset('n:integer')}"
+    if connection:
+        name += f" AMIGOCLOUD_API_KEY={connection}"
+    with gdal.config_option("AMIGOCLOUD_API_KEY", config):
+        assert gdal.OpenEx(
+            name,
+            gdal.OF_VECTOR,
+            open_options={"AMIGOCLOUD_API_KEY": option} if option else {},
+        )
