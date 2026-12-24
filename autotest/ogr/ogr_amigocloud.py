@@ -1101,3 +1101,33 @@ def test_ogr_amigocloud_read_created_layer(server):
     assert lyr.GetFeature(f.GetFID())["n"] == 2
     lyr.SetAttributeFilter("n = 1")
     assert [f.GetGeometryRef().ExportToWkt() for f in lyr] == ["POINT (1 1)"]
+
+
+def test_ogr_amigocloud_layer_name(server):
+
+    dataset_id = server.add_dataset("n:integer")
+    ds = open_dataset(dataset_id)
+    assert ds.GetLayerByName(str(dataset_id))
+    assert ds.GetLayerByName("other") is None
+
+    # Used by ogr2ogr -append and -overwrite with datasets=ID
+    ds = open_dataset(dataset_id, update=True)
+    assert ds.GetLayerByName("other")
+    ds.CreateLayer("new", geom_type=ogr.wkbNone)
+    assert ds.GetLayerByName("other") is None
+
+
+def test_ogr_amigocloud_copy_several_layers(server):
+
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    for name, count in (("a", 1), ("b", 2)):
+        lyr = src_ds.CreateLayer(name, geom_type=ogr.wkbNone)
+        for _ in range(count):
+            lyr.CreateFeature(ogr.Feature(lyr.GetLayerDefn()))
+    with gdal.VectorTranslate("AMIGOCLOUD:1234", src_ds, format="AmigoCloud") as ds:
+        assert ds.GetLayerCount() == 2
+        assert ds.GetLayerByName("b").GetName() == "b"
+    assert [
+        (dataset["name"], len(server.rows(dataset_id)))
+        for dataset_id, dataset in server.datasets.items()
+    ] == [("a", 1), ("b", 2)]

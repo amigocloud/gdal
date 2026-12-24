@@ -90,7 +90,7 @@ std::string OGRAmigoCloudDataSource::GetUserAgentOption()
 bool OGRAmigoCloudDataSource::TestCapability(const char *pszCap) const
 
 {
-    if (bReadWrite && EQUAL(pszCap, ODsCCreateLayer) && nLayers == 0)
+    if (bReadWrite && EQUAL(pszCap, ODsCCreateLayer))
         return TRUE;
     else if (bReadWrite && EQUAL(pszCap, ODsCDeleteLayer))
         return TRUE;
@@ -120,15 +120,13 @@ const OGRLayer *OGRAmigoCloudDataSource::GetLayer(int iLayer) const
 
 OGRLayer *OGRAmigoCloudDataSource::GetLayerByName(const char *pszLayerName)
 {
-    if (nLayers > 1)
-    {
-        return GDALDataset::GetLayerByName(pszLayerName);
-    }
-    else if (nLayers == 1)
-    {
+    OGRLayer *poLayer = GDALDataset::GetLayerByName(pszLayerName);
+    // ogr2ogr looks for a layer with the name of the source layer. Accept any
+    // name to append to, or overwrite, the only dataset given with datasets=
+    if (poLayer == nullptr && bReadWrite && bOpenedSingleDataset &&
+        nLayers == 1)
         return papoLayers[0];
-    }
-    return nullptr;
+    return poLayer;
 }
 
 /************************************************************************/
@@ -279,6 +277,7 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
                 new OGRAmigoCloudTableLayer(this, papszTables[i]);
         }
         CSLDestroy(papszTables);
+        bOpenedSingleDataset = nLayers == 1;
 
         // If OVERWRITE: YES, truncate the layer.
         if (nLayers == 1 &&
@@ -453,6 +452,7 @@ OGRErr OGRAmigoCloudDataSource::DeleteLayer(int iLayer)
     memmove(papoLayers + iLayer, papoLayers + iLayer + 1,
             sizeof(void *) * (nLayers - iLayer - 1));
     nLayers--;
+    bOpenedSingleDataset = false;
 
     if (osDatasetId.empty())
         return OGRERR_NONE;

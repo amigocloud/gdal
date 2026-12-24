@@ -1277,7 +1277,7 @@ OGRErr OGRAmigoCloudTableLayer::RunDeferredCreationIfNecessary()
             json_object *poName = CPL_json_object_object_get(result, "name");
             if (poName != nullptr)
             {
-                osName = json_object_to_json_string(poName);
+                osName = json_object_get_string(poName);
             }
 
             json_object *poId = CPL_json_object_object_get(result, "id");

@@ -244,6 +244,7 @@ class OGRAmigoCloudDataSource final : public GDALDataset
     OGRAmigoCloudTableLayer **papoLayers;
     int nLayers;
     bool bReadWrite;
+    bool bOpenedSingleDataset = false;  // with datasets=ID
 
     bool bUseHTTPS;
 
