@@ -736,15 +736,51 @@ json_object *OGRAmigoCloudDataSource::RunPOST(const char *pszURL,
 }
 
 /************************************************************************/
-/*                          GetInsertStatus()                           */
+/*                        GetFailedChangesets()                         */
 /*                                                                      */
-/*      Status of the job that inserts rows. osAmigoId is one of them.  */
-/*      The server inserts all the rows of a job, or none.              */
+/*      Return the last changes that failed in the project, or nullptr. */
 /************************************************************************/
 
-OGRAmigoCloudDataSource::JobStatus OGRAmigoCloudDataSource::GetInsertStatus(
-    const char *pszJobId, const CPLString &osTableName,
-    const std::string &osAmigoId, std::string &osError)
+json_object *OGRAmigoCloudDataSource::GetFailedChangesets()
+{
+    return RunGET(CPLSPrintf("%s/projects/%s/failed_changesets?limit=10",
+                             GetAPIURL(), pszProjectId));
+}
+
+/************************************************************************/
+/*                      GetLastFailedChangesetId()                      */
+/************************************************************************/
+
+GIntBig OGRAmigoCloudDataSource::GetLastFailedChangesetId()
+{
+    CPLErrorStateBackuper oErrorStateBackuper(CPLQuietErrorHandler);
+    GIntBig nLastId = -1;
+    json_object *poObj = GetFailedChangesets();
+    json_object *poResults =
+        poObj ? CPL_json_object_object_get(poObj, "results") : nullptr;
+    if (poResults != nullptr &&
+        json_object_get_type(poResults) == json_type_array)
+    {
+        const auto nResults = json_object_array_length(poResults);
+        for (auto i = decltype(nResults){0}; i < nResults; ++i)
+        {
+            nLastId = std::max(
+                nLastId,
+                static_cast<GIntBig>(
+                    json_object_get_int64(CPL_json_object_object_get(
+                        json_object_array_get_idx(poResults, i), "id"))));
+        }
+    }
+    json_object_put(poObj);
+    return nLastId;
+}
+
+/************************************************************************/
+/*                            GetJobStatus()                            */
+/************************************************************************/
+
+OGRAmigoCloudDataSource::JobStatus OGRAmigoCloudDataSource::GetJobStatus(
+    const char *pszJobId, const Change &sChange, std::string &osError)
 {
     CPLErrorStateBackuper oErrorStateBackuper(CPLQuietErrorHandler);
     JobStatus eStatus = JobStatus::PENDING;
@@ -768,8 +804,7 @@ OGRAmigoCloudDataSource::JobStatus OGRAmigoCloudDataSource::GetInsertStatus(
 
     // Project tokens are not allowed to read jobs, but they can read the last
     // changes that failed.
-    poObj = RunGET(CPLSPrintf("%s/projects/%s/failed_changesets?limit=10",
-                              GetAPIURL(), pszProjectId));
+    poObj = GetFailedChangesets();
     json_object *poResults =
         poObj ? CPL_json_object_object_get(poObj, "results") : nullptr;
     if (poResults != nullptr &&
@@ -779,7 +814,11 @@ OGRAmigoCloudDataSource::JobStatus OGRAmigoCloudDataSource::GetInsertStatus(
         for (auto i = decltype(nResults){0}; i < nResults; ++i)
         {
             json_object *poResult = json_object_array_get_idx(poResults, i);
-            if (strstr(json_object_to_json_string(poResult), osAmigoId.c_str()))
+            if (json_object_get_int64(CPL_json_object_object_get(
+                    poResult, "id")) <= sChange.nLastFailedId)
+                continue;
+            if (strstr(json_object_to_json_string(poResult),
+                       sChange.osMarker.c_str()))
             {
                 eStatus = JobStatus::FAILURE;
                 const char *pszError = json_object_get_string(
@@ -793,13 +832,7 @@ OGRAmigoCloudDataSource::JobStatus OGRAmigoCloudDataSource::GetInsertStatus(
     if (eStatus == JobStatus::FAILURE)
         return eStatus;
 
-    poObj = RunSQL(CPLSPrintf(
-        "SELECT amigo_id FROM %s WHERE amigo_id = '%s'",
-        OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str(), osAmigoId.c_str()));
-    if (OGRAMIGOCLOUDGetSingleRow(poObj) != nullptr)
-        eStatus = JobStatus::SUCCESS;
-    json_object_put(poObj);
-    return eStatus;
+    return sChange.oIsDone() ? JobStatus::SUCCESS : JobStatus::PENDING;
 }
 
 /************************************************************************/
@@ -812,12 +845,11 @@ double OGRAmigoCloudDataSource::GetJobTimeout()
 }
 
 /************************************************************************/
-/*                           WaitForInsert()                            */
+/*                             WaitForJob()                             */
 /************************************************************************/
 
-bool OGRAmigoCloudDataSource::WaitForInsert(const char *pszJobId,
-                                            const CPLString &osTableName,
-                                            const std::string &osAmigoId)
+bool OGRAmigoCloudDataSource::WaitForJob(const char *pszJobId,
+                                         const Change &sChange)
 {
     const double dfTimeout = GetJobTimeout();
     double dfWaited = 0;
@@ -825,8 +857,7 @@ bool OGRAmigoCloudDataSource::WaitForInsert(const char *pszJobId,
     while (true)
     {
         std::string osError;
-        const JobStatus eStatus =
-            GetInsertStatus(pszJobId, osTableName, osAmigoId, osError);
+        const JobStatus eStatus = GetJobStatus(pszJobId, sChange, osError);
         if (eStatus == JobStatus::SUCCESS)
             return true;
         if (eStatus == JobStatus::FAILURE)

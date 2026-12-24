@@ -95,6 +95,7 @@ concepts is the following :
 - :cpp:func:`OGRLayer::UpdateFeature` <==> ``UPDATE`` operation of the given
   fields only
 - :cpp:func:`OGRLayer::DeleteFeature` <==> ``DELETE`` operation
+- :cpp:func:`OGRLayer::CreateField` <==> ``ADD COLUMN`` operation
 - :cpp:func:`GDALDataset::CreateLayer` <==> ``CREATE TABLE`` operation
 - :cpp:func:`GDALDataset::DeleteLayer` <==> ``DROP TABLE`` operation
 

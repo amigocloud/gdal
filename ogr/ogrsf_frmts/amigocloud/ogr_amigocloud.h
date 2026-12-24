@@ -23,6 +23,7 @@
 #include <string>
 
 #include <cstdlib>
+#include <functional>
 
 json_object *OGRAMIGOCLOUDGetSingleRow(json_object *poObj);
 CPLString OGRAMIGOCLOUDEscapeIdentifier(const char *pszStr);
@@ -203,6 +204,7 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     }
 
     OGRErr FlushDeferredInsert();
+    OGRErr AddColumn(const OGRFieldDefn &oField);
     OGRErr SyncToDisk() override;
     bool IsDatasetExists();
 };
@@ -263,10 +265,24 @@ class OGRAmigoCloudDataSource final : public GDALDataset
     bool CheckReply(const CPLHTTPResult *psResult) const;
     json_object *ParseReply(CPLHTTPResult *psResult) const;
 
-    JobStatus GetInsertStatus(const char *pszJobId,
-                              const CPLString &osTableName,
-                              const std::string &osAmigoId,
-                              std::string &osError);
+    json_object *GetFailedChangesets();
+
+  public:
+    /** A change that the server makes in a job. Project tokens cannot read
+     * jobs, so this tells how to find out if it is done or has failed. */
+    struct Change
+    {
+        // Whether the change is visible
+        std::function<bool()> oIsDone{};
+        // Text that identifies it in the list of failed changes...
+        std::string osMarker{};
+        // ... where only the entries after this one are considered
+        GIntBig nLastFailedId = -1;
+    };
+
+  private:
+    JobStatus GetJobStatus(const char *pszJobId, const Change &sChange,
+                           std::string &osError);
 
   public:
     OGRAmigoCloudDataSource();
@@ -346,8 +362,8 @@ class OGRAmigoCloudDataSource final : public GDALDataset
 
     bool ListDatasets();
     static double GetJobTimeout();
-    bool WaitForInsert(const char *pszJobId, const CPLString &osTableName,
-                       const std::string &osAmigoId);
+    GIntBig GetLastFailedChangesetId();
+    bool WaitForJob(const char *pszJobId, const Change &sChange);
     bool TruncateDataset(const CPLString &tableName);
 };
 

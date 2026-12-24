@@ -280,6 +280,8 @@ class FakeAmigoCloud(ThreadingHTTPServer):
                     self.db.execute(f"DELETE FROM dataset_{dataset_id}")
                 elif change["action"] == "ADD COLUMN":
                     for column in change["data"]:
+                        if not column["new"]["nullable"]:
+                            raise ValueError("column contains null values")
                         self.datasets[dataset_id]["schema"].append(column["new"])
                         self.db.execute(
                             f"ALTER TABLE dataset_{dataset_id} "
@@ -667,7 +669,7 @@ def test_ogr_amigocloud_refused_by_server(server, status):
         assert lyr.DeleteFeature(fid) == ogr.OGRERR_FAILURE
         assert "permission denied" in gdal.GetLastErrorMsg()
 
-        server.reply_once("GET", "/sql", status, refused)
+        server.reply_once("POST", "/submit_change", status, refused)
         assert lyr.CreateField(ogr.FieldDefn("new")) == ogr.OGRERR_FAILURE
         assert lyr.GetLayerDefn().GetFieldIndex("new") == -1
 
@@ -1580,3 +1582,35 @@ def test_ogr_amigocloud_insert_chunk_refused(server):
     server.reply_once("POST", "/submit_change", 403, {"error": "denied"})
     with pytest.raises(Exception, match=r"1 feature\(s\) could not be inserted"):
         lyr.CreateFeature(ogr.Feature(lyr.GetLayerDefn()))
+
+
+@pytest.mark.parametrize("jobs_allowed", [True, False])
+def test_ogr_amigocloud_add_field(server, jobs_allowed):
+
+    server.jobs_allowed = jobs_allowed
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    assert lyr.TestCapability(ogr.OLCCreateField)
+
+    # Refused by the server, since there are rows
+    field = ogr.FieldDefn("New Field", ogr.OFTString)
+    field.SetNullable(False)
+    with pytest.raises(Exception, match="Job failed"):
+        lyr.CreateField(field)
+    assert lyr.GetLayerDefn().GetFieldIndex("new_field") == -1
+
+    # The previous failure must not be mistaken for a new one
+    field.SetNullable(True)
+    field.SetDefault("'abc'")
+    assert lyr.CreateField(field) == ogr.OGRERR_NONE
+    column = server.datasets[dataset_id]["schema"][-1]
+    assert (column["name"], column["type"]) == ("new_field", "string")
+    assert column["default"] == "abc"
+    f = lyr.GetNextFeature()
+    f["new_field"] = "x"
+    lyr.SetFeature(f)
+    assert server.rows(dataset_id)[0]["new_field"] == "x"
+
+    with pytest.raises(Exception, match="already a field"):
+        lyr.CreateField(field)

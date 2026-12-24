@@ -578,9 +578,21 @@ OGRErr OGRAmigoCloudTableLayer::FlushDeferredInsert()
         poObj != nullptr
             ? json_object_get_string(CPL_json_object_object_get(poObj, "job"))
             : nullptr;
+    OGRAmigoCloudDataSource::Change sChange;
+    sChange.osMarker = osFirstDeferredAmigoId;
+    // The server inserts all the rows of a request, or none
+    sChange.oIsDone = [this]()
+    {
+        json_object *poReply = poDS->RunSQL(
+            CPLSPrintf("SELECT amigo_id FROM %s WHERE amigo_id = '%s'",
+                       OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str(),
+                       osFirstDeferredAmigoId.c_str()));
+        const bool bFound = OGRAMIGOCLOUDGetSingleRow(poReply) != nullptr;
+        json_object_put(poReply);
+        return bFound;
+    };
     const OGRErr eErr =
-        pszJobId != nullptr && poDS->WaitForInsert(pszJobId, osTableName,
-                                                   osFirstDeferredAmigoId)
+        pszJobId != nullptr && poDS->WaitForJob(pszJobId, sChange)
             ? OGRERR_NONE
             : OGRERR_FAILURE;
     json_object_put(poObj);
@@ -634,6 +646,120 @@ static CPLString LaunderFieldName(const char *pszName)
 }
 
 /************************************************************************/
+/*                          GetDefaultValue()                           */
+/*                                                                      */
+/*      Default value as expected by the server: text without quotes.   */
+/************************************************************************/
+
+static std::string GetDefaultValue(const OGRFieldDefn &oField)
+{
+    const char *pszDefault = oField.GetDefault();
+    if (pszDefault == nullptr || oField.IsDefaultDriverSpecific())
+        return std::string();
+
+    CPLString osDefault(pszDefault);
+    if (STARTS_WITH_CI(pszDefault, "CURRENT_"))
+    {
+        CPLError(CE_Warning, CPLE_NotSupported,
+                 "Default value %s of field %s is not supported, and is "
+                 "ignored",
+                 pszDefault, oField.GetNameRef());
+        return std::string();
+    }
+    if (osDefault.size() >= 2 && osDefault.front() == '\'' &&
+        osDefault.back() == '\'')
+    {
+        osDefault = osDefault.substr(1, osDefault.size() - 2);
+        osDefault.replaceAll("''", "'");
+    }
+    return osDefault;
+}
+
+/************************************************************************/
+/*                        GetColumnDefinition()                         */
+/************************************************************************/
+
+static CPLJSONObject GetColumnDefinition(const OGRFieldDefn &oField)
+{
+    CPLJSONObject oColumn;
+    oColumn.Add("name", oField.GetNameRef());
+    oColumn.Add("type", OGRAmigoCloudTableLayer::GetAmigoCloudType(oField));
+    oColumn.Add("nullable", CPL_TO_BOOL(oField.IsNullable()));
+    const std::string osDefault = GetDefaultValue(oField);
+    if (!osDefault.empty())
+        oColumn.Add("default", osDefault);
+    oColumn.Add("visible", true);
+    return oColumn;
+}
+
+/************************************************************************/
+/*                             AddColumn()                              */
+/************************************************************************/
+
+OGRErr OGRAmigoCloudTableLayer::AddColumn(const OGRFieldDefn &oField)
+{
+    // Send the queued features first, to keep the order of the changes
+    if (SyncToDisk() != OGRERR_NONE)
+        return OGRERR_FAILURE;
+
+    const std::string osColumn(oField.GetNameRef());
+    const std::string osURL = std::string(poDS->GetAPIURL()) + "/projects/" +
+                              poDS->GetProjectId() + "/datasets/" +
+                              osDatasetId.c_str();
+
+    OGRAmigoCloudDataSource::Change sChange;
+    sChange.osMarker = '"' + osColumn + '"';
+    sChange.nLastFailedId = poDS->GetLastFailedChangesetId();
+    sChange.oIsDone = [this, &osURL, &osColumn]()
+    {
+        json_object *poReply = poDS->RunGET((osURL + "/schema").c_str());
+        json_object *poSchema =
+            poReply ? CPL_json_object_object_get(poReply, "schema") : nullptr;
+        bool bFound = false;
+        if (poSchema != nullptr &&
+            json_object_get_type(poSchema) == json_type_array)
+        {
+            const auto nColumns = json_object_array_length(poSchema);
+            for (auto i = decltype(nColumns){0}; i < nColumns; ++i)
+            {
+                const char *pszName =
+                    json_object_get_string(CPL_json_object_object_get(
+                        json_object_array_get_idx(poSchema, i), "name"));
+                if (pszName != nullptr && osColumn == pszName)
+                    bFound = true;
+            }
+        }
+        json_object_put(poReply);
+        return bFound;
+    };
+
+    CPLJSONObject oData;
+    oData.Add("new", GetColumnDefinition(oField));
+    CPLJSONArray oDataArray;
+    oDataArray.Add(oData);
+    CPLJSONObject oChange;
+    oChange.Add("type", "DDL");
+    oChange.Add("entity", osTableName);
+    oChange.AddNull("parent");
+    oChange.Add("action", "ADD COLUMN");
+    oChange.Add("data", oDataArray);
+    // The change is sent as text
+    CPLJSONObject oRequest;
+    oRequest.Add("change", oChange.Format(CPLJSONObject::PrettyFormat::Plain));
+
+    json_object *poObj = poDS->RunPOST(
+        (osURL + "/submit_change").c_str(),
+        oRequest.Format(CPLJSONObject::PrettyFormat::Plain).c_str());
+    const char *pszJobId =
+        poObj != nullptr
+            ? json_object_get_string(CPL_json_object_object_get(poObj, "job"))
+            : nullptr;
+    const bool bOK = pszJobId != nullptr && poDS->WaitForJob(pszJobId, sChange);
+    json_object_put(poObj);
+    return bOK ? OGRERR_NONE : OGRERR_FAILURE;
+}
+
+/************************************************************************/
 /*                            CreateField()                             */
 /************************************************************************/
 
@@ -655,26 +781,16 @@ OGRErr OGRAmigoCloudTableLayer::CreateField(const OGRFieldDefn *poFieldIn,
     /*      Create the new field.                                           */
     /* -------------------------------------------------------------------- */
 
-    if (!bDeferredCreation)
+    if (poFeatureDefn->GetFieldIndex(oField.GetNameRef()) >= 0 ||
+        poFeatureDefn->GetGeomFieldIndex(oField.GetNameRef()) >= 0)
     {
-        CPLString osSQL;
-        osSQL.Printf("ALTER TABLE %s ADD COLUMN %s %s",
-                     OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str(),
-                     OGRAMIGOCLOUDEscapeIdentifier(oField.GetNameRef()).c_str(),
-                     OGRPGCommonLayerGetType(oField, false, true).c_str());
-        if (!oField.IsNullable())
-            osSQL += " NOT NULL";
-        if (oField.GetDefault() != nullptr && !oField.IsDefaultDriverSpecific())
-        {
-            osSQL += " DEFAULT ";
-            osSQL += OGRPGCommonLayerGetPGDefault(&oField);
-        }
-
-        json_object *poObj = poDS->RunSQL(osSQL);
-        if (poObj == nullptr)
-            return OGRERR_FAILURE;
-        json_object_put(poObj);
+        CPLError(CE_Failure, CPLE_AppDefined,
+                 "There is already a field named %s", oField.GetNameRef());
+        return OGRERR_FAILURE;
     }
+
+    if (!bDeferredCreation && AddColumn(oField) != OGRERR_NONE)
+        return OGRERR_FAILURE;
 
     poFeatureDefn->AddFieldDefn(&oField);
 
@@ -1267,8 +1383,9 @@ bool OGRAmigoCloudTableLayer::TestCapability(const char *pszCap) const
     }
 
     if (EQUAL(pszCap, OLCSequentialWrite) || EQUAL(pszCap, OLCRandomWrite) ||
-        EQUAL(pszCap, OLCUpdateFeature) || EQUAL(pszCap, OLCDeleteFeature) ||
-        EQUAL(pszCap, ODsCCreateLayer) || EQUAL(pszCap, ODsCDeleteLayer))
+        EQUAL(pszCap, OLCUpdateFeature) || EQUAL(pszCap, OLCCreateField) ||
+        EQUAL(pszCap, OLCDeleteFeature) || EQUAL(pszCap, ODsCCreateLayer) ||
+        EQUAL(pszCap, ODsCDeleteLayer))
     {
         return poDS->IsReadWrite();
     }
@@ -1384,36 +1501,6 @@ bool OGRAmigoCloudTableLayer::IsDatasetExists()
 }
 
 /************************************************************************/
-/*                          GetDefaultValue()                           */
-/*                                                                      */
-/*      Default value as expected by the server: text without quotes.   */
-/************************************************************************/
-
-static std::string GetDefaultValue(const OGRFieldDefn &oField)
-{
-    const char *pszDefault = oField.GetDefault();
-    if (pszDefault == nullptr || oField.IsDefaultDriverSpecific())
-        return std::string();
-
-    CPLString osDefault(pszDefault);
-    if (STARTS_WITH_CI(pszDefault, "CURRENT_"))
-    {
-        CPLError(CE_Warning, CPLE_NotSupported,
-                 "Default value %s of field %s is not supported, and is "
-                 "ignored",
-                 pszDefault, oField.GetNameRef());
-        return std::string();
-    }
-    if (osDefault.size() >= 2 && osDefault.front() == '\'' &&
-        osDefault.back() == '\'')
-    {
-        osDefault = osDefault.substr(1, osDefault.size() - 2);
-        osDefault.replaceAll("''", "'");
-    }
-    return osDefault;
-}
-
-/************************************************************************/
 /*                   RunDeferredCreationIfNecessary()                   */
 /************************************************************************/
 
@@ -1453,15 +1540,7 @@ OGRErr OGRAmigoCloudTableLayer::RunDeferredCreationIfNecessary()
         const OGRFieldDefn *poFieldDefn = poFeatureDefn->GetFieldDefn(i);
         if (strcmp(poFieldDefn->GetNameRef(), osFIDColName) != 0)
         {
-            CPLJSONObject oColumn;
-            oColumn.Add("name", poFieldDefn->GetNameRef());
-            oColumn.Add("type", GetAmigoCloudType(*poFieldDefn));
-            oColumn.Add("nullable", CPL_TO_BOOL(poFieldDefn->IsNullable()));
-            const std::string osDefault = GetDefaultValue(*poFieldDefn);
-            if (!osDefault.empty())
-                oColumn.Add("default", osDefault);
-            oColumn.Add("visible", true);
-            oSchema.Add(oColumn);
+            oSchema.Add(GetColumnDefinition(*poFieldDefn));
         }
     }
 
