@@ -1301,3 +1301,60 @@ def test_ogr_amigocloud_update_feature(server):
     (row,) = server.rows(dataset_id)
     assert (row["a"], row["b"], row["geom"]) == (10, 20, ewkb("POINT (3 4)"))
     assert lyr.UpdateFeature(f, [], [], False) == ogr.OGRERR_NONE
+
+
+@pytest.mark.parametrize(
+    "geometry_type,expected",
+    [
+        ("POINT", ogr.wkbPoint),
+        ("POINTZ", ogr.wkbPoint25D),
+        ("MULTIPOLYGON", ogr.wkbMultiPolygon),
+        ("GEOMETRY", ogr.wkbUnknown),
+    ],
+)
+def test_ogr_amigocloud_geometry_type(server, geometry_type, expected):
+
+    ds = open_dataset(server.add_dataset(f"geom:geometry:{geometry_type}"))
+    assert ds.GetLayer(0).GetGeomType() == expected
+
+
+def test_ogr_amigocloud_constraints(server):
+
+    dataset_id = server.add_dataset(
+        "geom:geometry:POINT",
+        "text:string",
+        "n:integer",
+        "b:boolean",
+        "required:integer",
+        "t:datetime",
+    )
+    schema = {c["name"]: c for c in server.datasets[dataset_id]["schema"]}
+    schema["geom"]["nullable"] = False
+    schema["text"]["default"] = "it's"
+    schema["n"]["default"] = "5"
+    schema["b"]["default"] = "true"
+    schema["t"]["default"] = "something else"
+    schema["required"]["nullable"] = False
+    ds = open_dataset(dataset_id)
+    lyr_defn = ds.GetLayer(0).GetLayerDefn()
+    assert not lyr_defn.GetGeomFieldDefn(0).IsNullable()
+    fields = [lyr_defn.GetFieldDefn(i) for i in range(lyr_defn.GetFieldCount())]
+    assert {f.GetName(): (f.IsNullable(), f.GetDefault()) for f in fields} == {
+        "text": (1, "'it''s'"),
+        "n": (1, "5"),
+        "b": (1, "1"),
+        "required": (0, None),
+        "t": (1, None),
+        "amigo_id": (1, None),
+    }
+
+
+def test_ogr_amigocloud_schema_not_available(server):
+
+    dataset_id = server.add_dataset("geom:geometry:POINT", rows=[{}])
+    ds = open_dataset(dataset_id)
+    server.reply_once("GET", "/schema", 403, {"detail": "Forbidden"})
+    gdal.ErrorReset()
+    assert ds.GetLayer(0).GetGeomType() == ogr.wkbUnknown
+    assert ds.GetLayer(0).GetFeatureCount() == 1
+    assert gdal.GetLastErrorMsg() == ""
