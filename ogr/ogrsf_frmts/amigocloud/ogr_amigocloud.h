@@ -259,6 +259,8 @@ class OGRAmigoCloudDataSource final : public GDALDataset
     };
 
     CPLHTTPResult *Fetch(const char *pszURL, CSLConstList papszOptions);
+    bool CheckReply(const CPLHTTPResult *psResult) const;
+    json_object *ParseReply(CPLHTTPResult *psResult) const;
 
     JobStatus GetInsertStatus(const char *pszJobId,
                               const CPLString &osTableName,

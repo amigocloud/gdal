@@ -1505,3 +1505,25 @@ def test_ogr_amigocloud_retry_delay(server):
     with gdal.quiet_errors():
         assert ds.GetLayer(0).GetFeatureCount() == 0
     assert time.time() - start < 10
+
+
+@pytest.mark.parametrize(
+    "status,reply,expected",
+    [
+        (400, {"query": "SELECT 1", "error": "\n reason\n"}, "reason"),
+        (200, {"query": "SELECT 1", "error": "reason"}, "reason"),
+        (200, {"error": ["reason", "other"]}, "reason"),
+        (403, {"detail": "reason"}, "reason"),
+        (400, {"schema": ["not valid"], "error_code": "x"}, "schema: not valid"),
+        (500, "<html><body>long page</body></html>", "HTML page instead of data"),
+        (400, "x" * 1000, "x" * 200),
+    ],
+)
+@gdaltest.disable_exceptions()
+def test_ogr_amigocloud_error_message(server, status, reply, expected):
+
+    ds = open_dataset(server.add_dataset("n:integer"))
+    server.reply_once("GET", "/sql", status, reply)
+    with gdal.quiet_errors(), gdal.config_option("GDAL_HTTP_MAX_RETRY", "0"):
+        assert ds.ExecuteSQL("SELECT 1") is None
+    assert gdal.GetLastErrorMsg() == f"Error returned by server: {expected}"
