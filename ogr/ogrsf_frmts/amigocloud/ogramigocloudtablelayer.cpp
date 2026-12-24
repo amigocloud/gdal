@@ -353,7 +353,12 @@ void OGRAmigoCloudTableLayer::ReadSchema()
             CPL_json_object_object_get(poColumn, "default"));
         if (pszDefault == nullptr || pszDefault[0] == '\0')
             continue;
-        if (poFieldDefn->GetType() == OFTString)
+        if (EQUAL(pszDefault, "GENERATE_UUID") || EQUAL(pszDefault, "SEQUENCE"))
+        {
+            // The server generates the value, so the field is not mandatory
+            poFieldDefn->SetNullable(TRUE);
+        }
+        else if (poFieldDefn->GetType() == OFTString)
         {
             poFieldDefn->SetDefault(
                 ("'" + OGRAMIGOCLOUDEscapeLiteral(pszDefault) + "'").c_str());

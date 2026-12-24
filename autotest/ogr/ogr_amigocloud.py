@@ -1813,3 +1813,16 @@ def test_ogr_amigocloud_ignored_fields_many_columns(server):
     lyr = ds.GetLayer(0)
     lyr.SetIgnoredFields([names[1]])
     assert lyr.GetNextFeature()[names[0]] == 5
+
+
+def test_ogr_amigocloud_generated_values(server):
+
+    dataset_id = server.add_dataset("objectid:integer", "uuid:string")
+    schema = server.datasets[dataset_id]["schema"]
+    schema[0].update(nullable=False, default="SEQUENCE")
+    schema[1].update(nullable=False, default="GENERATE_UUID")
+    ds = open_dataset(dataset_id)
+    lyr_defn = ds.GetLayer(0).GetLayerDefn()
+    for i in range(2):
+        assert lyr_defn.GetFieldDefn(i).IsNullable()
+        assert lyr_defn.GetFieldDefn(i).GetDefault() is None
