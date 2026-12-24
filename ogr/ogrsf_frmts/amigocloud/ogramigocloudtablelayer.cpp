@@ -209,7 +209,7 @@ json_object *OGRAmigoCloudTableLayer::FetchNewFeatures(GIntBig iNextIn)
             osSQL.Printf("%s", osSELECTWithoutWHERE.c_str());
         }
 
-        return poDS->RunSQL(osSQL, GetFeaturesToFetch(), iNextIn);
+        return poDS->RunSQL(osSQL, nPageSize, iNextIn);
     }
     else
         return OGRAmigoCloudLayer::FetchNewFeatures(iNextIn);

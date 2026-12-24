@@ -825,3 +825,17 @@ def test_ogr_amigocloud_filter_containing_limit(server):
     while count <= 150 and lyr.GetNextFeature():
         count += 1
     assert count == 150
+
+
+@pytest.mark.parametrize("page_size,requests", [(None, 2), ("400", 3), ("5000", 2)])
+def test_ogr_amigocloud_page_size(server, page_size, requests):
+
+    rows = [{"n": i} for i in range(1100)]
+    dataset_id = server.add_dataset("n:integer", rows=rows)
+    with gdal.config_option("AMIGOCLOUD_PAGE_SIZE", page_size):
+        ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    lyr.GetLayerDefn()
+    server.requests.clear()
+    assert sorted(f["n"] for f in lyr) == list(range(1100))
+    assert len(server.requests) == requests

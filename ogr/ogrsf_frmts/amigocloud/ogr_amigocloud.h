@@ -88,6 +88,7 @@ class OGRAmigoCloudLayer CPL_NON_FINAL : public OGRLayer
     int iNextInFetchedObjects;
     GIntBig iNext;
     json_object *poCachedObj;
+    int nPageSize;
 
     std::map<GIntBig, OGRAmigoCloudFID> mFIDs;
 
@@ -117,11 +118,6 @@ class OGRAmigoCloudLayer CPL_NON_FINAL : public OGRLayer
     bool TestCapability(const char *) const override;
 
     GDALDataset *GetDataset() override;
-
-    static int GetFeaturesToFetch()
-    {
-        return 100;
-    }
 };
 
 /************************************************************************/

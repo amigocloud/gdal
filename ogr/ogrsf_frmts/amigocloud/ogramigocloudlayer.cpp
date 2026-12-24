@@ -14,6 +14,8 @@
 #include "ogr_p.h"
 #include "ogrlibjsonutils.h"
 
+#include <algorithm>
+
 OGRAmigoCloudGeomFieldDefn::~OGRAmigoCloudGeomFieldDefn() = default;
 
 /************************************************************************/
@@ -25,6 +27,9 @@ OGRAmigoCloudLayer::OGRAmigoCloudLayer(OGRAmigoCloudDataSource *poDSIn)
       bEOF(FALSE), nFetchedObjects(-1), iNextInFetchedObjects(0), iNext(0),
       poCachedObj(nullptr)
 {
+    // The server returns 100 rows if asked for more than 1000
+    nPageSize = std::clamp(
+        atoi(CPLGetConfigOption("AMIGOCLOUD_PAGE_SIZE", "1000")), 1, 1000);
 }
 
 /************************************************************************/
@@ -146,7 +151,7 @@ OGRFeature *OGRAmigoCloudLayer::BuildFeature(json_object *poRowObj)
 
 json_object *OGRAmigoCloudLayer::FetchNewFeatures(GIntBig iNextIn)
 {
-    return poDS->RunSQL(osBaseSQL, GetFeaturesToFetch(), iNextIn);
+    return poDS->RunSQL(osBaseSQL, nPageSize, iNextIn);
 }
 
 /************************************************************************/
@@ -160,7 +165,7 @@ OGRFeature *OGRAmigoCloudLayer::GetNextRawFeature()
 
     if (iNextInFetchedObjects >= nFetchedObjects)
     {
-        if (nFetchedObjects > 0 && nFetchedObjects < GetFeaturesToFetch())
+        if (nFetchedObjects > 0 && nFetchedObjects < nPageSize)
         {
             bEOF = TRUE;
             return nullptr;

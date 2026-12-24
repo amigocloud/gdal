@@ -130,6 +130,13 @@ The following configuration options are available:
 
       Can be used to point to another server.
 
+-  .. config:: AMIGOCLOUD_PAGE_SIZE
+      :choices: <integer>
+      :default: 1000
+      :since: 3.14
+
+      Number of rows to read per request, up to 1000.
+
 -  .. config:: AMIGOCLOUD_API_KEY
 
       See usage examples.
