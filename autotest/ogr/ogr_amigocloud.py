@@ -218,8 +218,9 @@ class FakeAmigoCloud(ThreadingHTTPServer):
             raise Refused(400, {"query": sql, "error": str(e)})
 
     def select(self, params):
-        sql = params["query"]
-        if not re.match(r"\s*\(*\s*(SELECT|WITH)\b", sql, re.I):
+        sql = params.get("query", "")
+        without_comments = re.sub(r"--.*|/\*.*?\*/", "", sql)
+        if not re.match(r"\s*\(*\s*(SELECT|WITH)\b", without_comments, re.I):
             error = "The SQL API does not support this type of queries yet"
             raise Refused(400, {"query": sql, "error": error})
         cur = self.run_sql(sql)
@@ -700,3 +701,28 @@ def test_ogr_amigocloud_sql_method(server):
 
     ds.ExecuteSQL(f"Update dataset_{dataset_id} SET updated_at = 'x'")
     assert [row["updated_at"] for row in server.rows(dataset_id)] == ["x", "x"]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "\n\tSELECT 5 AS n",
+        "-- comment\nSELECT 5 AS n",
+        "/* comment */ SELECT 5 AS n",
+        "SELECT 5 AS n ; \n",
+        "WITH t AS (SELECT 5 AS n) SELECT n FROM t",
+    ],
+)
+def test_ogr_amigocloud_sql_prefix_and_suffix(server, sql):
+
+    ds = open_dataset(server.add_dataset("n:integer"))
+    with ds.ExecuteSQL(sql) as lyr:
+        assert lyr.GetNextFeature()["n"] == 5
+
+
+@pytest.mark.parametrize("sql", ["", ";", "-- comment", "/* comment"])
+def test_ogr_amigocloud_sql_without_statement(server, sql):
+
+    ds = open_dataset(server.add_dataset("n:integer"))
+    with pytest.raises(Exception, match="does not support"):
+        ds.ExecuteSQL(sql)

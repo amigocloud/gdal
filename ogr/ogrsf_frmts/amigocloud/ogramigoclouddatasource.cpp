@@ -780,6 +780,33 @@ json_object *OGRAmigoCloudDataSource::RunGET(const char *pszURL)
 }
 
 /************************************************************************/
+/*                         SkipToFirstKeyword()                         */
+/*                                                                      */
+/*      Skip white space, comments and parentheses.                     */
+/************************************************************************/
+
+static const char *SkipToFirstKeyword(const char *pszSQL)
+{
+    while (true)
+    {
+        if (isspace(static_cast<unsigned char>(*pszSQL)) || *pszSQL == '(')
+        {
+            pszSQL++;
+            continue;
+        }
+
+        const char *pszEnd = nullptr;
+        if (STARTS_WITH(pszSQL, "--"))
+            pszEnd = strchr(pszSQL, '\n');
+        else if (STARTS_WITH(pszSQL, "/*"))
+            pszEnd = strstr(pszSQL + 2, "*/");
+        if (pszEnd == nullptr)
+            return pszSQL;
+        pszSQL = pszEnd + (*pszEnd == '\n' ? 1 : 2);
+    }
+}
+
+/************************************************************************/
 /*                               RunSQL()                               */
 /************************************************************************/
 
@@ -788,9 +815,10 @@ json_object *OGRAmigoCloudDataSource::RunSQL(const char *pszUnescapedSQL)
     CPLString osSQL;
     std::string pszAPIURL = GetAPIURL();
     osSQL = pszAPIURL + "/users/0/projects/" + CPLString(pszProjectId) + "/sql";
-    if (STARTS_WITH_CI(pszUnescapedSQL, "DELETE") ||
-        STARTS_WITH_CI(pszUnescapedSQL, "INSERT") ||
-        STARTS_WITH_CI(pszUnescapedSQL, "UPDATE"))
+    const char *pszKeyword = SkipToFirstKeyword(pszUnescapedSQL);
+    if (STARTS_WITH_CI(pszKeyword, "DELETE") ||
+        STARTS_WITH_CI(pszKeyword, "INSERT") ||
+        STARTS_WITH_CI(pszKeyword, "UPDATE"))
     {
         std::stringstream query;
         query << "{\"query\": \"" << OGRAMIGOCLOUDJsonEncode(pszUnescapedSQL)
@@ -868,20 +896,22 @@ OGRLayer *OGRAmigoCloudDataSource::ExecuteSQLInternal(
         }
     }
 
-    /* Skip leading spaces */
-    while (*pszSQLCommand == ' ')
-        pszSQLCommand++;
+    /* Remove trailing semicolons, since a LIMIT clause may be added */
+    std::string osSQL(pszSQLCommand);
+    const size_t nLast = osSQL.find_last_not_of("; \t\r\n");
+    osSQL.resize(nLast == std::string::npos ? 0 : nLast + 1);
 
-    if (!EQUALN(pszSQLCommand, "SELECT", strlen("SELECT")) &&
-        !EQUALN(pszSQLCommand, "EXPLAIN", strlen("EXPLAIN")) &&
-        !EQUALN(pszSQLCommand, "WITH", strlen("WITH")))
+    const char *pszKeyword = SkipToFirstKeyword(osSQL.c_str());
+    if (!STARTS_WITH_CI(pszKeyword, "SELECT") &&
+        !STARTS_WITH_CI(pszKeyword, "EXPLAIN") &&
+        !STARTS_WITH_CI(pszKeyword, "WITH"))
     {
-        RunSQL(pszSQLCommand);
+        RunSQL(osSQL.c_str());
         return nullptr;
     }
 
     OGRAmigoCloudResultLayer *poLayer =
-        new OGRAmigoCloudResultLayer(this, pszSQLCommand);
+        new OGRAmigoCloudResultLayer(this, osSQL.c_str());
 
     if (poSpatialFilter != nullptr)
         poLayer->SetSpatialFilter(poSpatialFilter);
