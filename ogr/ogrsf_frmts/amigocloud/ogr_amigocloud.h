@@ -127,6 +127,7 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
 
     void BuildWhere();
     bool CanCountOnServer() const;
+    std::string GetColumns() const;
     void ReadSchema();
     std::string GetAmigoId(GIntBig nFID);
     OGRErr RunUpdateOrDelete(const char *pszSQL);
@@ -178,6 +179,7 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     virtual OGRErr ISetSpatialFilter(int iGeomField,
                                      const OGRGeometry *poGeom) override;
     OGRErr SetAttributeFilter(const char *) override;
+    OGRErr SetIgnoredFields(CSLConstList papszFields) override;
 
     OGRErr IGetExtent(int iGeomField, OGREnvelope *psExtent,
                       bool bForce) override;

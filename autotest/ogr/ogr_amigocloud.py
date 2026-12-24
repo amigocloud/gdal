@@ -1767,3 +1767,49 @@ def test_ogr_amigocloud_count_with_spatial_filter(server):
     lyr = ds.GetLayer(0)
     lyr.SetSpatialFilterRect(5, 1, 6, 2)
     assert lyr.GetFeatureCount() == len(list(lyr)) == 0
+
+
+def test_ogr_amigocloud_ignored_fields(server):
+
+    rows = [{"geom": ewkb(f"POINT ({i} {i})"), "a": i, "b": i} for i in range(3)]
+    dataset_id = server.add_dataset(
+        "geom:geometry:POINT", "a:integer", "b:integer", rows=rows
+    )
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    assert lyr.TestCapability(ogr.OLCIgnoreFields)
+    lyr.GetNextFeature()
+    lyr.SetIgnoredFields(["b", "OGR_GEOMETRY"])
+    server.requests.clear()
+    f = lyr.GetNextFeature()
+    (request,) = server.requests
+    assert '"a"' in request[2]["query"]
+    assert '"b"' not in request[2]["query"] and "geom" not in request[2]["query"]
+    assert f["a"] in (0, 1, 2) and f["amigo_id"]
+    assert not f.IsFieldSet("b") and f.GetGeometryRef() is None
+
+    # The other columns are not erased
+    f["a"] = 10
+    lyr.SetFeature(f)
+    row = next(row for row in server.rows(dataset_id) if row["a"] == 10)
+    assert row["b"] in (0, 1, 2) and row["geom"]
+
+    # The spatial filter needs the geometry
+    lyr.SetSpatialFilterRect(0.5, 0.5, 1.5, 1.5)
+    assert len(list(lyr)) == 1
+
+    lyr.SetSpatialFilter(None)
+    lyr.SetIgnoredFields([])
+    assert all(f.GetGeometryRef() and f.IsFieldSet("b") for f in lyr)
+
+
+def test_ogr_amigocloud_ignored_fields_many_columns(server):
+
+    names = [f"a_quite_long_column_name_{i}" for i in range(200)]
+    dataset_id = server.add_dataset(
+        *[f"{name}:integer" for name in names], rows=[{names[0]: 5}]
+    )
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    lyr.SetIgnoredFields([names[1]])
+    assert lyr.GetNextFeature()[names[0]] == 5

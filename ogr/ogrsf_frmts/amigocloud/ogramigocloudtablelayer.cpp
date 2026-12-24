@@ -371,6 +371,57 @@ void OGRAmigoCloudTableLayer::ReadSchema()
 }
 
 /************************************************************************/
+/*                          SetIgnoredFields()                          */
+/************************************************************************/
+
+OGRErr OGRAmigoCloudTableLayer::SetIgnoredFields(CSLConstList papszFields)
+{
+    // The rows already received may not have the columns needed now
+    ResetReading();
+    return OGRAmigoCloudLayer::SetIgnoredFields(papszFields);
+}
+
+/************************************************************************/
+/*                             GetColumns()                             */
+/*                                                                      */
+/*      List the columns to read, or "*" if no field is ignored.        */
+/************************************************************************/
+
+std::string OGRAmigoCloudTableLayer::GetColumns() const
+{
+    bool bIgnored = false;
+    std::string osColumns = OGRAMIGOCLOUDEscapeIdentifier(osFIDColName);
+    for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
+    {
+        const OGRFieldDefn *poFieldDefn = poFeatureDefn->GetFieldDefn(i);
+        if (osFIDColName == poFieldDefn->GetNameRef())
+            continue;
+        if (poFieldDefn->IsIgnored())
+            bIgnored = true;
+        else
+            osColumns +=
+                ", " + OGRAMIGOCLOUDEscapeIdentifier(poFieldDefn->GetNameRef());
+    }
+    for (int i = 0; i < poFeatureDefn->GetGeomFieldCount(); i++)
+    {
+        const OGRGeomFieldDefn *poFieldDefn =
+            poFeatureDefn->GetGeomFieldDefn(i);
+        // The spatial filter needs the geometry
+        if (poFieldDefn->IsIgnored() &&
+            !(m_poFilterGeom != nullptr && i == m_iGeomFieldFilter))
+            bIgnored = true;
+        else
+            osColumns +=
+                ", " + OGRAMIGOCLOUDEscapeIdentifier(poFieldDefn->GetNameRef());
+    }
+
+    // The server refuses URLs of more than 4094 bytes, and characters can take
+    // 3 bytes once escaped.
+    constexpr size_t nMaxSize = 1000;
+    return bIgnored && osColumns.size() <= nMaxSize ? osColumns : "*";
+}
+
+/************************************************************************/
 /*                          FetchNewFeatures()                          */
 /************************************************************************/
 
@@ -379,7 +430,8 @@ json_object *OGRAmigoCloudTableLayer::FetchNewFeatures(GIntBig)
     // Start after the last row read, rather than using an offset: rows would
     // be skipped if some are deleted while reading.
     const CPLString osKey(OGRAMIGOCLOUDEscapeIdentifier(osFIDColName));
-    CPLString osSQL(osSELECTWithoutWHERE);
+    CPLString osSQL("SELECT " + GetColumns() + " FROM " +
+                    OGRAMIGOCLOUDEscapeIdentifier(osTableName));
     const char *pszSeparator = " WHERE ";
     if (!osWHERE.empty())
     {
@@ -962,8 +1014,14 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
     GetLayerDefn();
     std::vector<int> anFields(poFeatureDefn->GetFieldCount());
     std::iota(anFields.begin(), anFields.end(), 0);
-    std::vector<int> anGeomFields(poFeatureDefn->GetGeomFieldCount());
-    std::iota(anGeomFields.begin(), anGeomFields.end(), 0);
+    std::vector<int> anGeomFields;
+    for (int i = 0; i < poFeatureDefn->GetGeomFieldCount(); i++)
+    {
+        // Do not erase a geometry only because it has not been read
+        if (!poFeatureDefn->GetGeomFieldDefn(i)->IsIgnored() ||
+            poFeature->GetGeomFieldRef(i) != nullptr)
+            anGeomFields.push_back(i);
+    }
     return IUpdateFeature(
         poFeature, static_cast<int>(anFields.size()), anFields.data(),
         static_cast<int>(anGeomFields.size()), anGeomFields.data(), false);
@@ -1402,7 +1460,7 @@ bool OGRAmigoCloudTableLayer::TestCapability(const char *pszCap) const
         GetLayerDefn();
         return CanCountOnServer();
     }
-    if (EQUAL(pszCap, OLCFastGetExtent))
+    if (EQUAL(pszCap, OLCFastGetExtent) || EQUAL(pszCap, OLCIgnoreFields))
         return TRUE;
     if (EQUAL(pszCap, OLCRandomRead))
     {

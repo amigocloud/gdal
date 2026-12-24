@@ -130,6 +130,9 @@ OGRFeature *OGRAmigoCloudLayer::BuildFeature(json_object *poRowObj)
 
         for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
         {
+            if (poFeatureDefn->GetFieldDefn(i)->IsIgnored())
+                continue;
+
             json_object *poVal = CPL_json_object_object_get(
                 poRowObj, poFeatureDefn->GetFieldDefn(i)->GetNameRef());
 
