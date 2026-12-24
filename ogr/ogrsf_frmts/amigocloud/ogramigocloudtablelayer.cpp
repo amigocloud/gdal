@@ -18,6 +18,7 @@
 #include "ogr_pgdump.h"
 #include "ogrlibjsonutils.h"
 #include <cmath>
+#include <random>
 #include <sstream>
 #include <iomanip>
 
@@ -146,6 +147,28 @@ static std::string GetFieldAsText(const OGRFeature *poFeature, int iField)
                       brokendown.tm_year + 1900, brokendown.tm_mon + 1,
                       brokendown.tm_mday, brokendown.tm_hour, brokendown.tm_min,
                       fSecond);
+}
+
+/************************************************************************/
+/*                          GenerateAmigoId()                           */
+/*                                                                      */
+/*      Random UUID, written as 32 hexadecimal characters.              */
+/************************************************************************/
+
+static std::string GenerateAmigoId()
+{
+    std::random_device oRandom;
+    const uint32_t anValues[4] = {oRandom(), oRandom(), oRandom(), oRandom()};
+    return CPLSPrintf("%08x%04x4%03x%04x%04x%08x", anValues[0],
+                      anValues[1] >> 16, anValues[1] & 0xfff,
+                      ((anValues[2] >> 16) & 0x3fff) | 0x8000,
+                      anValues[2] & 0xffff, anValues[3]);
+}
+
+static bool IsValidAmigoId(const std::string &osAmigoId)
+{
+    return osAmigoId.size() == 32 &&
+           osAmigoId.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
 /************************************************************************/
@@ -533,18 +556,25 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
 
     record << "},";
 
-    if (!amigo_id_value.empty())
+    if (amigo_id_value.empty())
     {
-        record << "\"amigo_id\":\"" << amigo_id_value << "\"";
+        amigo_id_value = GenerateAmigoId();
     }
-    else
+    else if (!IsValidAmigoId(amigo_id_value))
     {
-        record << "\"amigo_id\":null";
+        CPLError(CE_Failure, CPLE_AppDefined,
+                 "Invalid amigo_id '%s'. 32 lowercase hexadecimal characters "
+                 "are expected.",
+                 amigo_id_value.c_str());
+        return OGRERR_FAILURE;
     }
-
-    record << "}";
+    record << "\"amigo_id\":\"" << amigo_id_value << "\"}";
 
     vsDeferredInsertChangesets.push_back(record.str());
+
+    const OGRAmigoCloudFID aFID(amigo_id_value, iNext);
+    mFIDs[aFID.iFID] = aFID;
+    poFeature->SetFID(aFID.iFID);
 
     return OGRERR_NONE;
 }

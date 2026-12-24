@@ -934,3 +934,35 @@ def test_ogr_amigocloud_time_zone(server, value, expected):
         f["t"] = value
         lyr.SetFeature(f)
         assert [row["t"] for row in server.rows(dataset_id)] == [expected]
+
+
+def test_ogr_amigocloud_insert_sets_fid(server):
+
+    dataset_id = server.add_dataset("n:integer")
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    fids = []
+    for i in range(3):
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["n"] = i
+        lyr.CreateFeature(f)
+        fids.append(f.GetFID())
+    assert len(set(fids)) == 3
+    assert [lyr.GetFeature(fid)["n"] for fid in fids] == [0, 1, 2]
+    assert len({row["amigo_id"] for row in server.rows(dataset_id)}) == 3
+
+
+def test_ogr_amigocloud_insert_given_amigo_id(server):
+
+    dataset_id = server.add_dataset("n:integer")
+    with open_dataset(dataset_id, update=True) as ds:
+        lyr = ds.GetLayer(0)
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["amigo_id"] = "0123456789abcdef" * 2
+        lyr.CreateFeature(f)
+        for invalid in ("short", "g" * 32):
+            f["amigo_id"] = invalid
+            with pytest.raises(Exception, match="Invalid amigo_id"):
+                lyr.CreateFeature(f)
+    (row,) = server.rows(dataset_id)
+    assert row["amigo_id"] == "0123456789abcdef" * 2
