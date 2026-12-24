@@ -101,6 +101,7 @@ class FakeAmigoCloud(ThreadingHTTPServer):
         self.url = f"http://127.0.0.1:{self.server_port}/api/v1"
         self.lock = threading.Lock()
         self.requests = []  # (method, path, query parameters, body)
+        self.connections = 0
         self.replies = []  # replies forced by a test, see reply_once()
         self.datasets = {}  # id -> {"name": ..., "schema": [...]}
         self.jobs = {}
@@ -353,6 +354,10 @@ class FakeAmigoCloud(ThreadingHTTPServer):
 
 class FakeAmigoCloudHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        super().setup()
+        self.server.connections += 1
 
     def log_message(self, *args):
         pass
@@ -1527,3 +1532,22 @@ def test_ogr_amigocloud_error_message(server, status, reply, expected):
     with gdal.quiet_errors(), gdal.config_option("GDAL_HTTP_MAX_RETRY", "0"):
         assert ds.ExecuteSQL("SELECT 1") is None
     assert gdal.GetLastErrorMsg() == f"Error returned by server: {expected}"
+
+
+def test_ogr_amigocloud_connection_reused(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": i} for i in range(3)])
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    for f in lyr:
+        f["n"] = 10
+        lyr.SetFeature(f)
+    assert lyr.GetFeatureCount() == 3
+    assert len(server.requests) > 5
+    assert server.connections == 1
+
+    # DELETE requests use another connection
+    ds.DeleteLayer(0)
+    assert server.connections == 2
+    with ds.ExecuteSQL("SELECT 1 AS n") as lyr:
+        assert lyr.GetNextFeature()["n"] == 1

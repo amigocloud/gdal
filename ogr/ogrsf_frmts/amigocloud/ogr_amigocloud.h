@@ -306,7 +306,6 @@ class OGRAmigoCloudDataSource final : public GDALDataset
         return pszProjectId;
     }
 
-    char **AddHTTPOptions();
     json_object *
     RunPOST(const char *pszURL, const char *pszPostData,
             const char *pszHeaders = "HEADERS=Content-Type: application/json");

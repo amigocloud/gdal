@@ -507,17 +507,6 @@ OGRErr OGRAmigoCloudDataSource::DeleteLayer(int iLayer)
 }
 
 /************************************************************************/
-/*                           AddHTTPOptions()                           */
-/************************************************************************/
-
-char **OGRAmigoCloudDataSource::AddHTTPOptions()
-{
-    bMustCleanPersistent = true;
-
-    return CSLAddString(nullptr, CPLSPrintf("PERSISTENT=AMIGOCLOUD:%p", this));
-}
-
-/************************************************************************/
 /*                             MaskToken()                              */
 /************************************************************************/
 
@@ -574,6 +563,14 @@ CPLHTTPResult *OGRAmigoCloudDataSource::Fetch(const char *pszURL,
     // that the user has not configured.
     if (CPLGetConfigOption("GDAL_HTTP_CONNECTTIMEOUT", nullptr) == nullptr)
         aosOptions.SetNameValue("CONNECTTIMEOUT", "30");
+    // The method set by CUSTOMREQUEST would apply to the next requests too
+    if (aosOptions.FetchNameValue("CUSTOMREQUEST") == nullptr)
+    {
+        aosOptions.SetNameValue("PERSISTENT",
+                                CPLSPrintf("AMIGOCLOUD:%p", this));
+        bMustCleanPersistent = true;
+    }
+
     const bool bIsGET = aosOptions.FetchNameValue("POSTFIELDS") == nullptr &&
                         aosOptions.FetchNameValue("CUSTOMREQUEST") == nullptr;
     if (bIsGET && CPLGetConfigOption("GDAL_HTTP_MAX_RETRY", nullptr) == nullptr)
