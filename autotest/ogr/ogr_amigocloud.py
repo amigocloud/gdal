@@ -762,3 +762,17 @@ def test_ogr_amigocloud_many_columns(server):
     f = lyr.GetNextFeature()
     assert f[names[149]] == 5
     assert lyr.GetFeature(f.GetFID())[names[149]] == 5
+
+
+def test_ogr_amigocloud_filter_on_second_geometry(server):
+
+    dataset_id = server.add_dataset(
+        "a:geometry:POINT",
+        "b:geometry:POINT",
+        rows=[{"a": ewkb("POINT (0 0)"), "b": ewkb("POINT (50 50)")}],
+    )
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    lyr.SetSpatialFilterRect(1, 49, 49, 51, 51)
+    assert lyr.GetFeatureCount() == 1
+    assert len([f for f in lyr]) == 1

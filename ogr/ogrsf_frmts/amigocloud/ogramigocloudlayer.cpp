@@ -241,7 +241,7 @@ OGRFeature *OGRAmigoCloudLayer::GetNextFeature()
             return nullptr;
 
         if ((m_poFilterGeom == nullptr ||
-             FilterGeometry(poFeature->GetGeometryRef())) &&
+             FilterGeometry(poFeature->GetGeomFieldRef(m_iGeomFieldFilter))) &&
             (m_poAttrQuery == nullptr || m_poAttrQuery->Evaluate(poFeature)))
         {
             return poFeature;
