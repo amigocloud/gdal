@@ -16,6 +16,7 @@
 #include "ogr_p.h"
 #include "ogr_pgdump.h"
 #include "ogrlibjsonutils.h"
+#include <cmath>
 #include <sstream>
 #include <iomanip>
 
@@ -92,6 +93,24 @@ std::string OGRAMIGOCLOUDJsonEncode(const std::string &s)
         }
     }
     return o.str();
+}
+
+/************************************************************************/
+/*                             FormatReal()                             */
+/*                                                                      */
+/*      Text form of a number, which has to be quoted if not finite.    */
+/************************************************************************/
+
+static std::string FormatReal(double dfValue)
+{
+    if (std::isnan(dfValue))
+        return "NaN";
+    if (std::isinf(dfValue))
+        return dfValue > 0 ? "Infinity" : "-Infinity";
+    std::string osValue = CPLSPrintf("%.15g", dfValue);
+    if (CPLAtof(osValue.c_str()) != dfValue)
+        osValue = CPLSPrintf("%.17g", dfValue);
+    return osValue;
 }
 
 /************************************************************************/
@@ -462,6 +481,12 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
             {
                 record << (poFeature->GetFieldAsInteger(i) ? "true" : "false");
             }
+            else if (eType == OFTReal)
+            {
+                const double dfValue = poFeature->GetFieldAsDouble(i);
+                const char *pszQuote = std::isfinite(dfValue) ? "" : "\"";
+                record << pszQuote << FormatReal(dfValue) << pszQuote;
+            }
             else
                 record << OGRAMIGOCLOUDJsonEncode(value);
         }
@@ -586,6 +611,12 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
                              OFSTBoolean)
                 {
                     osSQL += poFeature->GetFieldAsInteger(i) ? "'t'" : "'f'";
+                }
+                else if (eType == OFTReal)
+                {
+                    const double dfValue = poFeature->GetFieldAsDouble(i);
+                    const char *pszQuote = std::isfinite(dfValue) ? "" : "'";
+                    osSQL += pszQuote + FormatReal(dfValue) + pszQuote;
                 }
                 else
                     osSQL += poFeature->GetFieldAsString(i);

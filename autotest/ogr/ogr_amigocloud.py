@@ -865,3 +865,31 @@ def test_ogr_amigocloud_insert_boolean(server):
             ds.GetLayer(0).CreateFeature(f)
     assert [row["b"] for row in server.rows(dataset_id)] == [True, False, None]
     assert [row["n"] for row in server.rows(dataset_id)] == [5, 5, 5]
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (0.1, 0.1),
+        (0.1 + 0.2, 0.1 + 0.2),
+        (1e300, 1e300),
+        (float("nan"), "NaN"),
+        (float("inf"), "Infinity"),
+        (float("-inf"), "-Infinity"),
+    ],
+)
+def test_ogr_amigocloud_write_real(server, value, expected):
+
+    dataset_id = server.add_dataset("x:float", "n:integer")
+    with open_dataset(dataset_id, update=True) as ds:
+        lyr = ds.GetLayer(0)
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["x"] = value
+        lyr.CreateFeature(f)
+        lyr.SyncToDisk()
+        f = lyr.GetNextFeature()
+        assert [row["x"] for row in server.rows(dataset_id)] == [expected]
+        f["x"] = value
+        f["n"] = 1
+        lyr.SetFeature(f)
+        assert [row["x"] for row in server.rows(dataset_id)] == [expected]
