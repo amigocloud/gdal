@@ -275,6 +275,14 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
 
             papoLayers[nLayers++] =
                 new OGRAmigoCloudTableLayer(this, papszTables[i]);
+            if (!papoLayers[nLayers - 1]->IsDatasetExists())
+            {
+                CPLError(CE_Failure, CPLE_OpenFailed,
+                         "Dataset %s not found in project %s", papszTables[i],
+                         pszProjectId);
+                CSLDestroy(papszTables);
+                return FALSE;
+            }
         }
         CSLDestroy(papszTables);
         bOpenedSingleDataset = nLayers == 1;

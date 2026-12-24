@@ -1358,3 +1358,13 @@ def test_ogr_amigocloud_schema_not_available(server):
     assert ds.GetLayer(0).GetGeomType() == ogr.wkbUnknown
     assert ds.GetLayer(0).GetFeatureCount() == 1
     assert gdal.GetLastErrorMsg() == ""
+
+
+@pytest.mark.parametrize("update", [False, True])
+def test_ogr_amigocloud_missing_dataset(server, update):
+
+    dataset_id = server.add_dataset("n:integer")
+    with pytest.raises(Exception, match="Dataset 5555 not found in project 1234"):
+        open_dataset(5555, update=update)
+    with pytest.raises(Exception, match="Dataset 5555 not found in project 1234"):
+        open_dataset(dataset_id, 5555, update=update)
