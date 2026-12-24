@@ -243,6 +243,12 @@ OGRFeature *OGRAmigoCloudLayer::GetNextRawFeature()
     iNextInFetchedObjects++;
 
     OGRFeature *poFeature = BuildFeature(poRowObj);
+    if (poFeature == nullptr)
+    {
+        CPLError(CE_Failure, CPLE_AppDefined,
+                 "Unexpected row in the reply of the server");
+        bEOF = TRUE;
+    }
     iNext++;
 
     return poFeature;

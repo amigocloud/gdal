@@ -1675,3 +1675,14 @@ def test_ogr_amigocloud_unsupported_field_type(server, field_type):
         with pytest.raises(Exception, match="Can't create field"):
             lyr.CreateField(ogr.FieldDefn("f", field_type))
         assert lyr.GetLayerDefn().GetFieldCount() == 0
+
+
+def test_ogr_amigocloud_unexpected_row(server):
+
+    ds = open_dataset(server.add_dataset("n:integer"))
+    reply = {"columns": [{"name": "n", "type": "integer"}], "data": [{"n": 1}, None]}
+    server.reply_once("GET", "/sql", 200, reply)
+    with ds.ExecuteSQL("SELECT 1 AS n") as lyr:
+        assert lyr.GetNextFeature()["n"] == 1
+        with pytest.raises(Exception, match="Unexpected row"):
+            lyr.GetNextFeature()
