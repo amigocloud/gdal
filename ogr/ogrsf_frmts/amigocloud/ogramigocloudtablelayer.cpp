@@ -20,6 +20,7 @@
 #include "ogrlibjsonutils.h"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <random>
 #include <sstream>
 #include <iomanip>
@@ -706,6 +707,26 @@ OGRErr OGRAmigoCloudTableLayer::RunUpdateOrDelete(const char *pszSQL)
 OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
 
 {
+    GetLayerDefn();
+    std::vector<int> anFields(poFeatureDefn->GetFieldCount());
+    std::iota(anFields.begin(), anFields.end(), 0);
+    std::vector<int> anGeomFields(poFeatureDefn->GetGeomFieldCount());
+    std::iota(anGeomFields.begin(), anGeomFields.end(), 0);
+    return IUpdateFeature(
+        poFeature, static_cast<int>(anFields.size()), anFields.data(),
+        static_cast<int>(anGeomFields.size()), anGeomFields.data(), false);
+}
+
+/************************************************************************/
+/*                           IUpdateFeature()                           */
+/************************************************************************/
+
+OGRErr OGRAmigoCloudTableLayer::IUpdateFeature(
+    OGRFeature *poFeature, int nUpdatedFieldsCount,
+    const int *panUpdatedFieldsIdx, int nUpdatedGeomFieldsCount,
+    const int *panUpdatedGeomFieldsIdx, bool /* bUpdateStyleString */)
+
+{
     if (SyncToDisk() != OGRERR_NONE)
         return OGRERR_FAILURE;
 
@@ -721,7 +742,8 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
     if (poFeature->GetFID() == OGRNullFID)
     {
         CPLError(CE_Failure, CPLE_AppDefined,
-                 "FID required on features given to SetFeature().");
+                 "FID required on features given to SetFeature() or "
+                 "UpdateFeature().");
         return OGRERR_FAILURE;
     }
 
@@ -733,8 +755,9 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
     osSQL.Printf("UPDATE %s SET ",
                  OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str());
     bool bMustComma = false;
-    for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
+    for (int iField = 0; iField < nUpdatedFieldsCount; iField++)
     {
+        const int i = panUpdatedFieldsIdx[iField];
         // amigo_id identifies the row and cannot be changed
         if (!poFeature->IsFieldSet(i) ||
             osFIDColName == poFeatureDefn->GetFieldDefn(i)->GetNameRef())
@@ -781,8 +804,9 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
         }
     }
 
-    for (int i = 0; i < poFeatureDefn->GetGeomFieldCount(); i++)
+    for (int iField = 0; iField < nUpdatedGeomFieldsCount; iField++)
     {
+        const int i = panUpdatedGeomFieldsIdx[iField];
         if (bMustComma)
             osSQL += ", ";
         else
@@ -1118,8 +1142,8 @@ bool OGRAmigoCloudTableLayer::TestCapability(const char *pszCap) const
     }
 
     if (EQUAL(pszCap, OLCSequentialWrite) || EQUAL(pszCap, OLCRandomWrite) ||
-        EQUAL(pszCap, OLCDeleteFeature) || EQUAL(pszCap, ODsCCreateLayer) ||
-        EQUAL(pszCap, ODsCDeleteLayer))
+        EQUAL(pszCap, OLCUpdateFeature) || EQUAL(pszCap, OLCDeleteFeature) ||
+        EQUAL(pszCap, ODsCCreateLayer) || EQUAL(pszCap, ODsCDeleteLayer))
     {
         return poDS->IsReadWrite();
     }

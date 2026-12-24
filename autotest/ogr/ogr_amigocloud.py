@@ -1274,3 +1274,30 @@ def test_ogr_amigocloud_delete_while_reading(server):
     for f in lyr:
         lyr.DeleteFeature(f.GetFID())
     assert server.rows(dataset_id) == []
+
+
+def test_ogr_amigocloud_update_feature(server):
+
+    row = {"geom": ewkb("POINT (1 2)"), "a": 1, "b": 2}
+    dataset_id = server.add_dataset(
+        "geom:geometry:POINT", "a:integer", "b:integer", rows=[row]
+    )
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    assert lyr.TestCapability(ogr.OLCUpdateFeature)
+    f = lyr.GetNextFeature()
+
+    # Changes made by someone else
+    server.db.execute(f"UPDATE dataset_{dataset_id} SET b = 20")
+
+    f["a"] = 10
+    f["b"] = 200
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (3 4)"))
+    i_field = lyr.GetLayerDefn().GetFieldIndex("a")
+    assert lyr.UpdateFeature(f, [i_field], [], False) == ogr.OGRERR_NONE
+    (row,) = server.rows(dataset_id)
+    assert (row["a"], row["b"], row["geom"]) == (10, 20, ewkb("POINT (1 2)"))
+    assert lyr.UpdateFeature(f, [], [0], False) == ogr.OGRERR_NONE
+    (row,) = server.rows(dataset_id)
+    assert (row["a"], row["b"], row["geom"]) == (10, 20, ewkb("POINT (3 4)"))
+    assert lyr.UpdateFeature(f, [], [], False) == ogr.OGRERR_NONE

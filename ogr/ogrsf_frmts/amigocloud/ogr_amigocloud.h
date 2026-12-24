@@ -169,6 +169,11 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
 
     OGRErr ICreateFeature(OGRFeature *poFeature) override;
     OGRErr ISetFeature(OGRFeature *poFeature) override;
+    OGRErr IUpdateFeature(OGRFeature *poFeature, int nUpdatedFieldsCount,
+                          const int *panUpdatedFieldsIdx,
+                          int nUpdatedGeomFieldsCount,
+                          const int *panUpdatedGeomFieldsIdx,
+                          bool bUpdateStyleString) override;
     OGRErr DeleteFeature(GIntBig nFID) override;
 
     virtual OGRErr ISetSpatialFilter(int iGeomField,
