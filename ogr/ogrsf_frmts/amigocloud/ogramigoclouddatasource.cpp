@@ -989,7 +989,7 @@ OGRLayer *OGRAmigoCloudDataSource::ExecuteSQLInternal(
         !STARTS_WITH_CI(pszKeyword, "EXPLAIN") &&
         !STARTS_WITH_CI(pszKeyword, "WITH"))
     {
-        RunSQL(osSQL.c_str());
+        json_object_put(RunSQL(osSQL.c_str()));
         return nullptr;
     }
 

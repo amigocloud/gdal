@@ -1292,5 +1292,6 @@ OGRErr OGRAmigoCloudTableLayer::RunDeferredCreationIfNecessary()
             }
         }
     }
+    json_object_put(result);
     return OGRERR_FAILURE;
 }
