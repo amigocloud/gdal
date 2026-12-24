@@ -354,6 +354,7 @@ class FakeAmigoCloud(ThreadingHTTPServer):
 
 class FakeAmigoCloudHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
 
     def setup(self):
         super().setup()
