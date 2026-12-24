@@ -1697,3 +1697,11 @@ def test_ogr_amigocloud_json_values(server):
     for f in ds.GetLayer(0):
         value = values[f["n"]]
         assert (f["j"] and json.loads(f["j"])) == value
+
+
+@pytest.mark.parametrize("ids", ["{0}, {1}", "{0},,{1}", ",{0}"])
+def test_ogr_amigocloud_empty_dataset_id(server, ids):
+
+    ids = ids.format(server.add_dataset("n:integer"), server.add_dataset("n:integer"))
+    with pytest.raises(Exception, match="Empty dataset ID"):
+        ogr.Open(f"AMIGOCLOUD:1234 datasets={ids}")

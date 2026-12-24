@@ -267,9 +267,19 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
     CPLString osDatasets = OGRAMIGOCLOUDGetOptionValue(pszFilename, "datasets");
     if (!osDatasets.empty())
     {
-        char **papszTables = CSLTokenizeString2(osDatasets, ",", 0);
+        char **papszTables =
+            CSLTokenizeString2(osDatasets, ",", CSLT_ALLOWEMPTYTOKENS);
         for (int i = 0; papszTables && papszTables[i]; i++)
         {
+            if (papszTables[i][0] == '\0')
+            {
+                CPLError(CE_Failure, CPLE_OpenFailed,
+                         "Empty dataset ID in datasets=%s. IDs must be "
+                         "separated by commas, without spaces.",
+                         osDatasets.c_str());
+                CSLDestroy(papszTables);
+                return FALSE;
+            }
 
             papoLayers = (OGRAmigoCloudTableLayer **)CPLRealloc(
                 papoLayers, (nLayers + 1) * sizeof(OGRAmigoCloudTableLayer *));
