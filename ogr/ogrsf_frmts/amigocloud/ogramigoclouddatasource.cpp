@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: MIT
  ****************************************************************************/
 
+#include "cpl_error_internal.h"
 #include "cpl_multiproc.h"  // CPLSleep()
 
 #include "ogr_amigocloud.h"
@@ -517,6 +518,71 @@ char **OGRAmigoCloudDataSource::AddHTTPOptions()
 }
 
 /************************************************************************/
+/*                             MaskToken()                              */
+/************************************************************************/
+
+static std::string MaskToken(const char *pszText, const CPLString &osToken)
+{
+    return CPLString(pszText).replaceAll(osToken, "***");
+}
+
+/************************************************************************/
+/*                          MaskTokenHandler()                          */
+/*                                                                      */
+/*      Error handler that keeps the token out of debug messages, and   */
+/*      stores errors so that they can be emitted without the token.    */
+/************************************************************************/
+
+namespace
+{
+struct MaskTokenHandlerData
+{
+    CPLString osToken{};
+    std::vector<CPLErrorHandlerAccumulatorStruct> aoErrors{};
+};
+}  // namespace
+
+static void CPL_STDCALL MaskTokenHandler(CPLErr eErrClass, CPLErrorNum nError,
+                                         const char *pszMessage)
+{
+    auto psData =
+        static_cast<MaskTokenHandlerData *>(CPLGetErrorHandlerUserData());
+    const std::string osMessage = MaskToken(pszMessage, psData->osToken);
+    if (eErrClass == CE_Debug)
+        CPLCallPreviousHandler(eErrClass, nError, osMessage.c_str());
+    else
+        psData->aoErrors.emplace_back(eErrClass, nError, osMessage.c_str());
+}
+
+/************************************************************************/
+/*                               Fetch()                                */
+/*                                                                      */
+/*      Send a request with the API token.                              */
+/************************************************************************/
+
+CPLHTTPResult *OGRAmigoCloudDataSource::Fetch(const char *pszURL,
+                                              CSLConstList papszOptions)
+{
+    std::string osURL(pszURL);
+    osURL += osURL.find('?') == std::string::npos ? "?token=" : "&token=";
+    osURL += osAPIKey;
+
+    CPLStringList aosOptions(papszOptions);
+    aosOptions.AddString(GetUserAgentOption().c_str());
+
+    MaskTokenHandlerData sData;
+    sData.osToken = osAPIKey;
+    CPLHTTPResult *psResult = nullptr;
+    {
+        CPLErrorHandlerPusher oPusher(MaskTokenHandler, &sData);
+        psResult = CPLHTTPFetch(osURL.c_str(), aosOptions.List());
+    }
+    for (const auto &oError : sData.aoErrors)
+        CPLError(oError.type, oError.no, "%s", oError.msg.c_str());
+    return psResult;
+}
+
+/************************************************************************/
 /*                              RunPOST()                               */
 /************************************************************************/
 
@@ -524,29 +590,14 @@ json_object *OGRAmigoCloudDataSource::RunPOST(const char *pszURL,
                                               const char *pszPostData,
                                               const char *pszHeaders)
 {
-    CPLString osURL(pszURL);
-
-    /* -------------------------------------------------------------------- */
-    /*      Provide the API Key                                             */
-    /* -------------------------------------------------------------------- */
-    if (!osAPIKey.empty())
-    {
-        if (!cpl::contains(osURL, "?"))
-            osURL += "?token=";
-        else
-            osURL += "&token=";
-        osURL += osAPIKey;
-    }
-
     char **papszOptions = nullptr;
     CPLString osPOSTFIELDS("POSTFIELDS=");
     if (pszPostData)
         osPOSTFIELDS += pszPostData;
     papszOptions = CSLAddString(papszOptions, osPOSTFIELDS);
     papszOptions = CSLAddString(papszOptions, pszHeaders);
-    papszOptions = CSLAddString(papszOptions, GetUserAgentOption().c_str());
 
-    CPLHTTPResult *psResult = CPLHTTPFetch(osURL.c_str(), papszOptions);
+    CPLHTTPResult *psResult = Fetch(pszURL, papszOptions);
     CSLDestroy(papszOptions);
     if (psResult == nullptr)
         return nullptr;
@@ -751,26 +802,11 @@ bool OGRAmigoCloudDataSource::TruncateDataset(const CPLString &tableName)
 
 bool OGRAmigoCloudDataSource::RunDELETE(const char *pszURL)
 {
-    CPLString osURL(pszURL);
-
-    /* -------------------------------------------------------------------- */
-    /*      Provide the API Key                                             */
-    /* -------------------------------------------------------------------- */
-    if (!osAPIKey.empty())
-    {
-        if (!cpl::contains(osURL, "?"))
-            osURL += "?token=";
-        else
-            osURL += "&token=";
-        osURL += osAPIKey;
-    }
-
     char **papszOptions = nullptr;
     CPLString osPOSTFIELDS("CUSTOMREQUEST=DELETE");
     papszOptions = CSLAddString(papszOptions, osPOSTFIELDS);
-    papszOptions = CSLAddString(papszOptions, GetUserAgentOption().c_str());
 
-    CPLHTTPResult *psResult = CPLHTTPFetch(osURL.c_str(), papszOptions);
+    CPLHTTPResult *psResult = Fetch(pszURL, papszOptions);
     CSLDestroy(papszOptions);
     if (psResult == nullptr)
         return false;
@@ -806,24 +842,7 @@ bool OGRAmigoCloudDataSource::RunDELETE(const char *pszURL)
 
 json_object *OGRAmigoCloudDataSource::RunGET(const char *pszURL)
 {
-    CPLString osURL(pszURL);
-
-    /* -------------------------------------------------------------------- */
-    /*      Provide the API Key                                             */
-    /* -------------------------------------------------------------------- */
-    if (!osAPIKey.empty())
-    {
-        if (!cpl::contains(osURL, "?"))
-            osURL += "?token=";
-        else
-            osURL += "&token=";
-        osURL += osAPIKey;
-    }
-    char **papszOptions = nullptr;
-    papszOptions = CSLAddString(papszOptions, GetUserAgentOption().c_str());
-
-    CPLHTTPResult *psResult = CPLHTTPFetch(osURL.c_str(), papszOptions);
-    CSLDestroy(papszOptions);
+    CPLHTTPResult *psResult = Fetch(pszURL, nullptr);
     if (psResult == nullptr)
     {
         return nullptr;
@@ -854,7 +873,10 @@ json_object *OGRAmigoCloudDataSource::RunGET(const char *pszURL)
         return nullptr;
     }
 
-    CPLDebug("AMIGOCLOUD", "RunGET Response:%s", psResult->pabyData);
+    CPLDebug(
+        "AMIGOCLOUD", "RunGET Response:%s",
+        MaskToken(reinterpret_cast<const char *>(psResult->pabyData), osAPIKey)
+            .c_str());
 
     json_object *poObj = nullptr;
     const char *pszText = reinterpret_cast<const char *>(psResult->pabyData);

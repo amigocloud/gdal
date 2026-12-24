@@ -258,6 +258,8 @@ class OGRAmigoCloudDataSource final : public GDALDataset
         FAILURE
     };
 
+    CPLHTTPResult *Fetch(const char *pszURL, CSLConstList papszOptions);
+
     JobStatus GetInsertStatus(const char *pszJobId,
                               const CPLString &osTableName,
                               const std::string &osAmigoId,

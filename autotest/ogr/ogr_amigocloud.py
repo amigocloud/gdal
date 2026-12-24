@@ -1439,3 +1439,31 @@ def test_ogr_amigocloud_warning_during_query(server):
         server.reply_once("GET", "/sql", *busy)
         with ds.ExecuteSQL(f"SELECT n FROM dataset_{dataset_id}") as lyr:
             assert [f["n"] for f in lyr] == [1]
+
+
+def test_ogr_amigocloud_token_not_in_messages(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    messages = []
+
+    def handler(level, number, message):
+        messages.append(message)
+
+    busy = 503, {"detail": "busy", "next": f"{server.url}?token={TOKEN}"}
+    with gdal.config_options(
+        {
+            "CPL_DEBUG": "ON",
+            "GDAL_HTTP_MAX_RETRY": "1",
+            "GDAL_HTTP_RETRY_DELAY": "0.01",
+        }
+    ), gdaltest.error_handler(handler):
+        gdal.SetCurrentErrorHandlerCatchDebug(True)
+        server.reply_once("GET", "/sql", *busy)
+        ds = open_dataset(dataset_id, update=True)
+        lyr = ds.GetLayer(0)
+        lyr.DeleteFeature(lyr.GetNextFeature().GetFID())
+        ds.DeleteLayer(0)
+        ds.Close()
+    assert any("Retrying" in message for message in messages)
+    assert any("Fetch(" in message for message in messages)
+    assert not [message for message in messages if TOKEN in message]
