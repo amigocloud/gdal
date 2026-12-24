@@ -51,6 +51,17 @@ OGRAmigoCloudResultLayer::GetLayerDefnInternal(json_object *poObjIn)
 }
 
 /************************************************************************/
+/*                            ResetReading()                            */
+/************************************************************************/
+
+void OGRAmigoCloudResultLayer::ResetReading()
+{
+    delete poFirstFeature;
+    poFirstFeature = nullptr;
+    OGRAmigoCloudLayer::ResetReading();
+}
+
+/************************************************************************/
 /*                         GetNextRawFeature()                          */
 /************************************************************************/
 

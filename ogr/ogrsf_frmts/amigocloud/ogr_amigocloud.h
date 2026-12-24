@@ -228,6 +228,7 @@ class OGRAmigoCloudResultLayer final : public OGRAmigoCloudLayer
     ~OGRAmigoCloudResultLayer() override;
 
     OGRFeatureDefn *GetLayerDefnInternal(json_object *poObjIn) override;
+    void ResetReading() override;
     OGRFeature *GetNextRawFeature() override;
 
     int IsOK();

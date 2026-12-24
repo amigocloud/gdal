@@ -739,3 +739,13 @@ def test_ogr_amigocloud_plus_sign_in_query(server):
         assert [f["name"] for f in lyr] == [row["name"]]
     with ds.ExecuteSQL("SELECT 1 + 2 AS n") as sql_lyr:
         assert sql_lyr.GetNextFeature()["n"] == 3
+
+
+def test_ogr_amigocloud_sql_reset_reading(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": i} for i in range(3)])
+    ds = open_dataset(dataset_id)
+    with ds.ExecuteSQL(f"SELECT * FROM dataset_{dataset_id}") as lyr:
+        assert lyr.GetFeatureCount() == 3
+        assert [f["n"] for f in lyr] == [0, 1, 2]
+        assert [f["n"] for f in lyr] == [0, 1, 2]
