@@ -789,3 +789,39 @@ def test_ogr_amigocloud_insert_two_geometries(server):
     (row,) = server.rows(dataset_id)
     assert row["a"] == ewkb("POINT (1 2)")
     assert row["b"] == ewkb("POINT (3 4)")
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        ("SELECT * FROM {} ORDER BY n LIMIT 150", 150),
+        ("SELECT * FROM {} ORDER BY n\nLIMIT 5", 5),
+        ("SELECT * FROM {} ORDER BY n", 250),
+        ("SELECT n FROM {} ORDER BY n", 250),
+    ],
+)
+def test_ogr_amigocloud_sql_paging(server, sql, expected):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": i} for i in range(250)])
+    ds = open_dataset(dataset_id)
+    with ds.ExecuteSQL(sql.format(f"dataset_{dataset_id}")) as lyr:
+        rows = []
+        fids = set()
+        while len(rows) <= expected and (f := lyr.GetNextFeature()):
+            rows.append(f["n"])
+            fids.add(f.GetFID())
+        assert rows == list(range(expected))
+        assert len(fids) == expected
+
+
+def test_ogr_amigocloud_filter_containing_limit(server):
+
+    rows = [{"name": "speed limit 50"} for i in range(150)]
+    dataset_id = server.add_dataset("name:string", rows=rows)
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    lyr.SetAttributeFilter("name = 'speed limit 50'")
+    count = 0
+    while count <= 150 and lyr.GetNextFeature():
+        count += 1
+    assert count == 150

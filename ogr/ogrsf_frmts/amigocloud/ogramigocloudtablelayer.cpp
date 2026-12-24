@@ -209,15 +209,7 @@ json_object *OGRAmigoCloudTableLayer::FetchNewFeatures(GIntBig iNextIn)
             osSQL.Printf("%s", osSELECTWithoutWHERE.c_str());
         }
 
-        if (cpl::contains_ci(osSQL, "SELECT") &&
-            !cpl::contains_ci(osSQL, " LIMIT "))
-        {
-            osSQL += " LIMIT ";
-            osSQL += CPLSPrintf("%d", GetFeaturesToFetch());
-            osSQL += " OFFSET ";
-            osSQL += CPLSPrintf(CPL_FRMT_GIB, iNextIn);
-        }
-        return poDS->RunSQL(osSQL);
+        return poDS->RunSQL(osSQL, GetFeaturesToFetch(), iNextIn);
     }
     else
         return OGRAmigoCloudLayer::FetchNewFeatures(iNextIn);

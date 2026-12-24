@@ -300,7 +300,8 @@ class OGRAmigoCloudDataSource final : public GDALDataset
             const char *pszHeaders = "HEADERS=Content-Type: application/json");
     json_object *RunGET(const char *pszURL);
     bool RunDELETE(const char *pszURL);
-    json_object *RunSQL(const char *pszUnescapedSQL);
+    json_object *RunSQL(const char *pszUnescapedSQL, int nLimit = 0,
+                        GIntBig nOffset = 0);
 
     const CPLString &GetCurrentSchema()
     {

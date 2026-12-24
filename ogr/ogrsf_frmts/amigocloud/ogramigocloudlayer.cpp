@@ -78,6 +78,8 @@ OGRFeature *OGRAmigoCloudLayer::BuildFeature(json_object *poRowObj)
         json_object_get_type(poRowObj) == json_type_object)
     {
         poFeature = new OGRFeature(poFeatureDefn);
+        // Used for rows of SQL results without amigo_id
+        poFeature->SetFID(iNext);
 
         if (!osFIDColName.empty())
         {
@@ -144,16 +146,7 @@ OGRFeature *OGRAmigoCloudLayer::BuildFeature(json_object *poRowObj)
 
 json_object *OGRAmigoCloudLayer::FetchNewFeatures(GIntBig iNextIn)
 {
-    CPLString osSQL = osBaseSQL;
-    if (cpl::contains_ci(osSQL, "SELECT") &&
-        !cpl::contains_ci(osSQL, " LIMIT "))
-    {
-        osSQL += " LIMIT ";
-        osSQL += CPLSPrintf("%d", GetFeaturesToFetch());
-        osSQL += " OFFSET ";
-        osSQL += CPLSPrintf(CPL_FRMT_GIB, iNextIn);
-    }
-    return poDS->RunSQL(osSQL);
+    return poDS->RunSQL(osBaseSQL, GetFeaturesToFetch(), iNextIn);
 }
 
 /************************************************************************/
@@ -217,13 +210,7 @@ OGRFeature *OGRAmigoCloudLayer::GetNextRawFeature()
     iNextInFetchedObjects++;
 
     OGRFeature *poFeature = BuildFeature(poRowObj);
-
-    std::map<GIntBig, OGRAmigoCloudFID>::iterator it =
-        mFIDs.find(poFeature->GetFID());
-    if (it != mFIDs.end())
-    {
-        iNext = it->second.iIndex + 1;
-    }
+    iNext++;
 
     return poFeature;
 }
@@ -276,25 +263,10 @@ void OGRAmigoCloudLayer::EstablishLayerDefn(const char *pszLayerName,
     poFeatureDefn->Reference();
     poFeatureDefn->SetGeomType(wkbNone);
 
-    CPLString osSQL;
-    size_t nPos = osBaseSQL.ifind(" LIMIT ");
-    if (nPos != std::string::npos)
-    {
-        osSQL = osBaseSQL;
-        size_t nSize = osSQL.size();
-        for (size_t i = nPos + strlen(" LIMIT "); i < nSize; i++)
-        {
-            if (osSQL[i] == ' ')
-                break;
-            osSQL[i] = '0';
-        }
-    }
-    else
-        osSQL.Printf("%s LIMIT 0", osBaseSQL.c_str());
     json_object *poObj = poObjIn;
     if (poObj == nullptr)
     {
-        poObj = poDS->RunSQL(osSQL);
+        poObj = poDS->RunSQL(osBaseSQL, 1);
         if (poObj == nullptr)
         {
             return;

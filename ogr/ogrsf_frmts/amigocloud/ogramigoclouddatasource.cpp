@@ -810,7 +810,8 @@ static const char *SkipToFirstKeyword(const char *pszSQL)
 /*                               RunSQL()                               */
 /************************************************************************/
 
-json_object *OGRAmigoCloudDataSource::RunSQL(const char *pszUnescapedSQL)
+json_object *OGRAmigoCloudDataSource::RunSQL(const char *pszUnescapedSQL,
+                                             int nLimit, GIntBig nOffset)
 {
     CPLString osSQL;
     std::string pszAPIURL = GetAPIURL();
@@ -832,6 +833,10 @@ json_object *OGRAmigoCloudDataSource::RunSQL(const char *pszUnescapedSQL)
         // CPLES_URL keeps '+', which the server decodes as a space
         osSQL += CPLString(pszEscaped).replaceAll("+", "%2B");
         CPLFree(pszEscaped);
+        // Without a limit, the server returns the first 100 rows
+        if (nLimit > 0)
+            osSQL +=
+                CPLSPrintf("&limit=%d&offset=" CPL_FRMT_GIB, nLimit, nOffset);
         return RunGET(osSQL.c_str());
     }
 }
