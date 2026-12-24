@@ -1154,3 +1154,28 @@ def test_ogr_amigocloud_launder_field_name(server, name, expected):
     ((dataset_id, dataset),) = server.datasets.items()
     assert dataset["schema"][0]["name"] == expected
     assert server.rows(dataset_id)[0][expected] == 5
+
+
+def test_ogr_amigocloud_create_schema(server):
+
+    name = 'a "quoted" \\ name'
+    with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        lyr = ds.CreateLayer(name, geom_type=ogr.wkbNone)
+        for field_type, default in (
+            (ogr.OFTString, "'it''s \"5\"'"),
+            (ogr.OFTInteger, "5"),
+            (ogr.OFTDateTime, "CURRENT_TIMESTAMP"),
+        ):
+            field = ogr.FieldDefn(f"f{lyr.GetLayerDefn().GetFieldCount()}", field_type)
+            field.SetDefault(default)
+            lyr.CreateField(field)
+        field = ogr.FieldDefn("required", ogr.OFTInteger)
+        field.SetNullable(False)
+        lyr.CreateField(field)
+        with gdaltest.error_raised(gdal.CE_Warning, match="CURRENT_TIMESTAMP"):
+            lyr.SyncToDisk()
+    (dataset,) = server.datasets.values()
+    assert dataset["name"] == name
+    schema = dataset["schema"]
+    assert [c.get("default") for c in schema[:3]] == ['it\'s "5"', "5", None]
+    assert [c["nullable"] for c in schema[:4]] == [True, True, True, False]

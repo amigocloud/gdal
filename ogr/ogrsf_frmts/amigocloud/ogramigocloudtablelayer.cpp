@@ -12,6 +12,7 @@
 
 #include "cpl_multiproc.h"  // CPLSleep()
 
+#include "cpl_json.h"
 #include "cpl_time.h"
 #include "ogr_amigocloud.h"
 #include "ogr_p.h"
@@ -1226,6 +1227,36 @@ bool OGRAmigoCloudTableLayer::IsDatasetExists()
 }
 
 /************************************************************************/
+/*                          GetDefaultValue()                           */
+/*                                                                      */
+/*      Default value as expected by the server: text without quotes.   */
+/************************************************************************/
+
+static std::string GetDefaultValue(const OGRFieldDefn &oField)
+{
+    const char *pszDefault = oField.GetDefault();
+    if (pszDefault == nullptr || oField.IsDefaultDriverSpecific())
+        return std::string();
+
+    CPLString osDefault(pszDefault);
+    if (STARTS_WITH_CI(pszDefault, "CURRENT_"))
+    {
+        CPLError(CE_Warning, CPLE_NotSupported,
+                 "Default value %s of field %s is not supported, and is "
+                 "ignored",
+                 pszDefault, oField.GetNameRef());
+        return std::string();
+    }
+    if (osDefault.size() >= 2 && osDefault.front() == '\'' &&
+        osDefault.back() == '\'')
+    {
+        osDefault = osDefault.substr(1, osDefault.size() - 2);
+        osDefault.replaceAll("''", "'");
+    }
+    return osDefault;
+}
+
+/************************************************************************/
 /*                   RunDeferredCreationIfNecessary()                   */
 /************************************************************************/
 
@@ -1240,10 +1271,7 @@ OGRErr OGRAmigoCloudTableLayer::RunDeferredCreationIfNecessary()
         return OGRERR_FAILURE;
     }
     bCreationFailed = true;  // until the end of this function
-    std::stringstream json;
-    json << "{ \"name\":\"" << osDatasetId << "\",";
-    json << "\"schema\": \"[";
-    int counter = 0;
+    CPLJSONArray oSchema;
     OGRwkbGeometryType eGType = GetGeomType();
     if (eGType != wkbNone)
     {
@@ -1251,60 +1279,48 @@ OGRErr OGRAmigoCloudTableLayer::RunDeferredCreationIfNecessary()
         if (wkbHasZ(eGType))
             osGeomType += "Z";
 
-        OGRAmigoCloudGeomFieldDefn *poFieldDefn =
-            cpl::down_cast<OGRAmigoCloudGeomFieldDefn *>(
-                poFeatureDefn->GetGeomFieldDefn(0));
+        const OGRGeomFieldDefn *poFieldDefn =
+            poFeatureDefn->GetGeomFieldDefn(0);
 
-        json << "{\\\"name\\\":\\\"" << poFieldDefn->GetNameRef() << "\\\",";
-        json << "\\\"type\\\":\\\"geometry\\\",";
-        json << "\\\"geometry_type\\\":\\\"" << osGeomType << "\\\",";
-
-        if (!poFieldDefn->IsNullable())
-            json << "\\\"nullable\\\":false,";
-        else
-            json << "\\\"nullable\\\":true,";
-
-        json << "\\\"visible\\\": true}";
-
-        counter++;
+        CPLJSONObject oColumn;
+        oColumn.Add("name", poFieldDefn->GetNameRef());
+        oColumn.Add("type", "geometry");
+        oColumn.Add("geometry_type", osGeomType);
+        oColumn.Add("nullable", CPL_TO_BOOL(poFieldDefn->IsNullable()));
+        oColumn.Add("visible", true);
+        oSchema.Add(oColumn);
     }
 
     for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
     {
-        OGRFieldDefn *poFieldDefn = poFeatureDefn->GetFieldDefn(i);
+        const OGRFieldDefn *poFieldDefn = poFeatureDefn->GetFieldDefn(i);
         if (strcmp(poFieldDefn->GetNameRef(), osFIDColName) != 0)
         {
-            if (counter > 0)
-                json << ",";
-
-            json << "{\\\"name\\\":\\\"" << poFieldDefn->GetNameRef()
-                 << "\\\",";
-            json << "\\\"type\\\":\\\"" << GetAmigoCloudType(*poFieldDefn)
-                 << "\\\",";
-            if (!poFieldDefn->IsNullable())
-                json << "\\\"nullable\\\":false,";
-            else
-                json << "\\\"nullable\\\":true,";
-
-            if (poFieldDefn->GetDefault() != nullptr &&
-                !poFieldDefn->IsDefaultDriverSpecific())
-            {
-                json << "\\\"default\\\":\\\"" << poFieldDefn->GetDefault()
-                     << "\\\",";
-            }
-            json << "\\\"visible\\\": true}";
-            counter++;
+            CPLJSONObject oColumn;
+            oColumn.Add("name", poFieldDefn->GetNameRef());
+            oColumn.Add("type", GetAmigoCloudType(*poFieldDefn));
+            oColumn.Add("nullable", CPL_TO_BOOL(poFieldDefn->IsNullable()));
+            const std::string osDefault = GetDefaultValue(*poFieldDefn);
+            if (!osDefault.empty())
+                oColumn.Add("default", osDefault);
+            oColumn.Add("visible", true);
+            oSchema.Add(oColumn);
         }
     }
 
-    json << " ] \" }";
+    // The schema is sent as text
+    CPLJSONObject oRequest;
+    oRequest.Add("name", osDatasetId);
+    oRequest.Add("schema", oSchema.Format(CPLJSONObject::PrettyFormat::Plain));
 
     std::stringstream url;
     url << std::string(poDS->GetAPIURL())
         << "/users/0/projects/" + std::string(poDS->GetProjectId()) +
                "/datasets/create";
 
-    json_object *result = poDS->RunPOST(url.str().c_str(), json.str().c_str());
+    json_object *result = poDS->RunPOST(
+        url.str().c_str(),
+        oRequest.Format(CPLJSONObject::PrettyFormat::Plain).c_str());
     if (result != nullptr)
     {
         if (json_object_get_type(result) == json_type_object)
