@@ -375,6 +375,11 @@ void OGRAmigoCloudLayer::EstablishLayerDefn(const char *pszLayerName,
                     OGRFieldDefn oFieldDefn(fieldName.c_str(), OFTDate);
                     poFeatureDefn->AddFieldDefn(&oFieldDefn);
                 }
+                else if (cpl::equals_ci(fieldType, "time"))
+                {
+                    OGRFieldDefn oFieldDefn(fieldName.c_str(), OFTTime);
+                    poFeatureDefn->AddFieldDefn(&oFieldDefn);
+                }
                 else if (cpl::equals_ci(fieldType, "datetime"))
                 {
                     OGRFieldDefn oFieldDefn(fieldName.c_str(), OFTDateTime);

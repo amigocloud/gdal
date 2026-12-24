@@ -672,6 +672,8 @@ static std::string GetDefaultValue(const OGRFieldDefn &oField)
         osDefault = osDefault.substr(1, osDefault.size() - 2);
         osDefault.replaceAll("''", "'");
     }
+    if (oField.GetSubType() == OFSTBoolean)
+        return CPLTestBool(osDefault) ? "true" : "false";
     return osDefault;
 }
 
@@ -788,6 +790,9 @@ OGRErr OGRAmigoCloudTableLayer::CreateField(const OGRFieldDefn *poFieldIn,
                  "There is already a field named %s", oField.GetNameRef());
         return OGRERR_FAILURE;
     }
+
+    if (GetAmigoCloudType(oField).empty())
+        return OGRERR_FAILURE;
 
     if (!bDeferredCreation && AddColumn(oField) != OGRERR_NONE)
         return OGRERR_FAILURE;
@@ -1434,7 +1439,8 @@ CPLString OGRAmigoCloudTableLayer::GetAmigoCloudType(const OGRFieldDefn &oField)
     /* -------------------------------------------------------------------- */
     if (oField.GetType() == OFTInteger)
     {
-        strcpy(szFieldType, "integer");
+        strcpy(szFieldType,
+               oField.GetSubType() == OFSTBoolean ? "boolean" : "integer");
     }
     else if (oField.GetType() == OFTInteger64)
     {
@@ -1463,7 +1469,7 @@ CPLString OGRAmigoCloudTableLayer::GetAmigoCloudType(const OGRFieldDefn &oField)
     else
     {
         CPLError(CE_Failure, CPLE_NotSupported,
-                 "Can't create field %s with type %s on PostgreSQL layers.",
+                 "Can't create field %s with type %s on AmigoCloud layers.",
                  oField.GetNameRef(),
                  OGRFieldDefn::GetFieldTypeName(oField.GetType()));
         strcpy(szFieldType, "");

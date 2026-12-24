@@ -1627,3 +1627,51 @@ def test_ogr_amigocloud_sql_read_only(server, sql):
     with pytest.raises(Exception, match="read-only"):
         ds.ExecuteSQL(sql.format(f"dataset_{dataset_id}"))
     assert [row["n"] for row in server.rows(dataset_id)] == [1]
+
+
+def test_ogr_amigocloud_field_types(server):
+
+    types = {
+        "d": (ogr.OFTDate, ogr.OFSTNone, "date", "2024/07/01"),
+        "t": (ogr.OFTTime, ogr.OFSTNone, "time", "10:20:30"),
+        "dt": (ogr.OFTDateTime, ogr.OFSTNone, "datetime", "2024/07/01 10:20:30"),
+        "b": (ogr.OFTInteger, ogr.OFSTBoolean, "boolean", 1),
+        "big": (ogr.OFTInteger64, ogr.OFSTNone, "bigint", 1 << 40),
+        "x": (ogr.OFTReal, ogr.OFSTNone, "float", 1.5),
+    }
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    src_lyr = src_ds.CreateLayer("new", geom_type=ogr.wkbNone)
+    for name, (field_type, subtype, _, _) in types.items():
+        field = ogr.FieldDefn(name, field_type)
+        field.SetSubType(subtype)
+        if name == "b":
+            field.SetDefault("1")
+        src_lyr.CreateField(field)
+    f = ogr.Feature(src_lyr.GetLayerDefn())
+    for name, (_, _, _, value) in types.items():
+        f[name] = value
+    src_lyr.CreateFeature(f)
+    gdal.VectorTranslate("AMIGOCLOUD:1234", src_ds, format="AmigoCloud")
+
+    ((dataset_id, dataset),) = server.datasets.items()
+    schema = {column["name"]: column for column in dataset["schema"]}
+    assert schema["b"]["default"] == "true"
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    lyr_defn = lyr.GetLayerDefn()
+    f = lyr.GetNextFeature()
+    for name, (field_type, subtype, server_type, value) in types.items():
+        field = lyr_defn.GetFieldDefn(lyr_defn.GetFieldIndex(name))
+        assert schema[name]["type"] == server_type
+        assert (field.GetType(), field.GetSubType()) == (field_type, subtype)
+        assert f[name] == value
+
+
+@pytest.mark.parametrize("field_type", [ogr.OFTStringList, ogr.OFTBinary])
+def test_ogr_amigocloud_unsupported_field_type(server, field_type):
+
+    with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        lyr = ds.CreateLayer("new", geom_type=ogr.wkbNone)
+        with pytest.raises(Exception, match="Can't create field"):
+            lyr.CreateField(ogr.FieldDefn("f", field_type))
+        assert lyr.GetLayerDefn().GetFieldCount() == 0
