@@ -1052,6 +1052,12 @@ OGRLayer *OGRAmigoCloudDataSource::ExecuteSQLInternal(
         !STARTS_WITH_CI(pszKeyword, "EXPLAIN") &&
         !STARTS_WITH_CI(pszKeyword, "WITH"))
     {
+        if (!bReadWrite)
+        {
+            CPLError(CE_Failure, CPLE_NoWriteAccess,
+                     "Only queries are allowed in read-only mode");
+            return nullptr;
+        }
         json_object_put(RunSQL(osSQL.c_str()));
         return nullptr;
     }

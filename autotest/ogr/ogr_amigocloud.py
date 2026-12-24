@@ -736,7 +736,7 @@ def test_ogr_amigocloud_sql_prefix_and_suffix(server, sql):
 @pytest.mark.parametrize("sql", ["", ";", "-- comment", "/* comment"])
 def test_ogr_amigocloud_sql_without_statement(server, sql):
 
-    ds = open_dataset(server.add_dataset("n:integer"))
+    ds = open_dataset(server.add_dataset("n:integer"), update=True)
     with pytest.raises(Exception, match="does not support"):
         ds.ExecuteSQL(sql)
 
@@ -1614,3 +1614,16 @@ def test_ogr_amigocloud_add_field(server, jobs_allowed):
 
     with pytest.raises(Exception, match="already a field"):
         lyr.CreateField(field)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["DELETE FROM {}", "UPDATE {} SET n = 5", "/* a */ INSERT INTO {}(n) VALUES (5)"],
+)
+def test_ogr_amigocloud_sql_read_only(server, sql):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id)
+    with pytest.raises(Exception, match="read-only"):
+        ds.ExecuteSQL(sql.format(f"dataset_{dataset_id}"))
+    assert [row["n"] for row in server.rows(dataset_id)] == [1]
