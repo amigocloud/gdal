@@ -555,3 +555,23 @@ def test_ogr_amigocloud_read_only(server):
         ds.CreateLayer("new")
     with pytest.raises(Exception, match="read-only"):
         ds.DeleteLayer(0)
+
+
+@pytest.mark.parametrize("value", ["caf\u00e9", "\u65e5\u672c", "\U0001f600"])
+def test_ogr_amigocloud_non_ascii(server, value):
+
+    dataset_id = server.add_dataset("name:string", "poblaci\u00f3n:string")
+    with open_dataset(dataset_id, update=True) as ds:
+        lyr = ds.GetLayer(0)
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["name"] = value
+        f["poblaci\u00f3n"] = value
+        lyr.CreateFeature(f)
+    (row,) = server.rows(dataset_id)
+    assert row["name"] == value
+    assert row["poblaci\u00f3n"] == value
+
+    with open_dataset(dataset_id, update=True) as ds:
+        ds.ExecuteSQL(f"UPDATE dataset_{dataset_id} SET name = '{value}2'")
+    (row,) = server.rows(dataset_id)
+    assert row["name"] == value + "2"
