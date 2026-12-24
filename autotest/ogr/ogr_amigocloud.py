@@ -21,6 +21,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import gdaltest
 import pytest
 
 from osgeo import gdal, ogr, osr
@@ -575,3 +576,25 @@ def test_ogr_amigocloud_non_ascii(server, value):
         ds.ExecuteSQL(f"UPDATE dataset_{dataset_id} SET name = '{value}2'")
     (row,) = server.rows(dataset_id)
     assert row["name"] == value + "2"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["Children's park", 'say "hi"', "C:\\temp\\new", "a\tb\r\nc", "\\u00e9", "'"],
+)
+def test_ogr_amigocloud_update_special_characters(server, value):
+
+    dataset_id = server.add_dataset(
+        "name:string", "n:integer", rows=[{"name": value, "n": 1}]
+    )
+    with gdaltest.disable_exceptions():
+        for i in range(2):
+            ds = open_dataset(dataset_id, update=True)
+            lyr = ds.GetLayer(0)
+            f = lyr.GetNextFeature()
+            assert f["name"] == value
+            f["n"] = 10 + i
+            lyr.SetFeature(f)
+            (row,) = server.rows(dataset_id)
+            assert row["name"] == value
+            assert row["n"] == 10 + i

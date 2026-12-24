@@ -42,6 +42,15 @@ CPLString OGRAMIGOCLOUDEscapeIdentifier(const char *pszStr)
     return osStr;
 }
 
+/************************************************************************/
+/*                     OGRAMIGOCLOUDEscapeLiteral()                     */
+/************************************************************************/
+
+static CPLString OGRAMIGOCLOUDEscapeLiteral(const char *pszStr)
+{
+    return CPLString(pszStr).replaceAll("'", "''");
+}
+
 std::string OGRAMIGOCLOUDJsonEncode(const std::string &s)
 {
     std::ostringstream o;
@@ -572,8 +581,8 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
                     eType == OFTDate || eType == OFTTime)
                 {
                     osSQL += "'";
-                    osSQL +=
-                        OGRAMIGOCLOUDJsonEncode(poFeature->GetFieldAsString(i));
+                    osSQL += OGRAMIGOCLOUDEscapeLiteral(
+                        poFeature->GetFieldAsString(i));
                     osSQL += "'";
                 }
                 else if ((eType == OFTInteger || eType == OFTInteger64) &&
@@ -721,9 +730,9 @@ CPLString OGRAmigoCloudTableLayer::GetSRS_SQL(const char *pszGeomCol)
 
     osSQL.Printf("SELECT srid, srtext FROM spatial_ref_sys WHERE srid IN "
                  "(SELECT Find_SRID('%s', '%s', '%s'))",
-                 OGRAMIGOCLOUDJsonEncode(poDS->GetCurrentSchema()).c_str(),
-                 OGRAMIGOCLOUDJsonEncode(osTableName).c_str(),
-                 OGRAMIGOCLOUDJsonEncode(pszGeomCol).c_str());
+                 OGRAMIGOCLOUDEscapeLiteral(poDS->GetCurrentSchema()).c_str(),
+                 OGRAMIGOCLOUDEscapeLiteral(osTableName).c_str(),
+                 OGRAMIGOCLOUDEscapeLiteral(pszGeomCol).c_str());
 
     return osSQL;
 }
