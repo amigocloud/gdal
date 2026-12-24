@@ -195,9 +195,17 @@ OGRAmigoCloudTableLayer::OGRAmigoCloudTableLayer(
 OGRAmigoCloudTableLayer::~OGRAmigoCloudTableLayer()
 
 {
-    if (bDeferredCreation)
-        RunDeferredCreationIfNecessary();
-    FlushDeferredInsert();
+}
+
+/************************************************************************/
+/*                             SyncToDisk()                             */
+/************************************************************************/
+
+OGRErr OGRAmigoCloudTableLayer::SyncToDisk()
+{
+    if (bDeferredCreation && RunDeferredCreationIfNecessary() != OGRERR_NONE)
+        return OGRERR_FAILURE;
+    return FlushDeferredInsert();
 }
 
 /************************************************************************/
@@ -352,11 +360,11 @@ OGRErr OGRAmigoCloudTableLayer::ISetSpatialFilter(int iGeomField,
 /*                        FlushDeferredInsert()                         */
 /************************************************************************/
 
-void OGRAmigoCloudTableLayer::FlushDeferredInsert()
+OGRErr OGRAmigoCloudTableLayer::FlushDeferredInsert()
 
 {
     if (vsDeferredInsertChangesets.empty())
-        return;
+        return OGRERR_NONE;
 
     std::stringstream url;
     url << std::string(poDS->GetAPIURL())
@@ -384,11 +392,21 @@ void OGRAmigoCloudTableLayer::FlushDeferredInsert()
 
     json_object *poObj =
         poDS->RunPOST(url.str().c_str(), changeset.str().c_str());
+    const OGRErr eErr = poObj != nullptr ? OGRERR_NONE : OGRERR_FAILURE;
     if (poObj != nullptr)
         json_object_put(poObj);
 
+    if (eErr != OGRERR_NONE)
+    {
+        CPLError(CE_Failure, CPLE_AppDefined,
+                 "%d feature(s) could not be inserted in dataset %s",
+                 static_cast<int>(vsDeferredInsertChangesets.size()),
+                 osDatasetId.c_str());
+    }
+
     vsDeferredInsertChangesets.clear();
     nNextFID = -1;
+    return eErr;
 }
 
 /************************************************************************/
@@ -611,9 +629,8 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
 {
     OGRErr eRet = OGRERR_FAILURE;
 
-    if (bDeferredCreation && RunDeferredCreationIfNecessary() != OGRERR_NONE)
+    if (SyncToDisk() != OGRERR_NONE)
         return OGRERR_FAILURE;
-    FlushDeferredInsert();
 
     GetLayerDefn();
 
@@ -741,9 +758,8 @@ OGRErr OGRAmigoCloudTableLayer::DeleteFeature(GIntBig nFID)
 {
     OGRErr eRet = OGRERR_FAILURE;
 
-    if (bDeferredCreation && RunDeferredCreationIfNecessary() != OGRERR_NONE)
+    if (SyncToDisk() != OGRERR_NONE)
         return OGRERR_FAILURE;
-    FlushDeferredInsert();
 
     GetLayerDefn();
 

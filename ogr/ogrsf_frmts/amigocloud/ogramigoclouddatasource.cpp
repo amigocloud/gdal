@@ -37,6 +37,8 @@ OGRAmigoCloudDataSource::OGRAmigoCloudDataSource()
 OGRAmigoCloudDataSource::~OGRAmigoCloudDataSource()
 
 {
+    OGRAmigoCloudDataSource::Close();
+
     for (int i = 0; i < nLayers; i++)
         delete papoLayers[i];
     CPLFree(papoLayers);
@@ -52,6 +54,24 @@ OGRAmigoCloudDataSource::~OGRAmigoCloudDataSource()
     }
 
     CPLFree(pszProjectId);
+}
+
+/************************************************************************/
+/*                               Close()                                */
+/************************************************************************/
+
+CPLErr OGRAmigoCloudDataSource::Close(GDALProgressFunc, void *)
+{
+    CPLErr eErr = CE_None;
+    if (nOpenFlags != OPEN_FLAGS_CLOSED)
+    {
+        // Calls SyncToDisk() on each layer
+        if (FlushCache(true) != CE_None)
+            eErr = CE_Failure;
+        if (GDALDataset::Close() != CE_None)
+            eErr = CE_Failure;
+    }
+    return eErr;
 }
 
 std::string OGRAmigoCloudDataSource::GetUserAgentOption()
@@ -897,8 +917,8 @@ OGRLayer *OGRAmigoCloudDataSource::ExecuteSQLInternal(
     {
         for (int iLayer = 0; iLayer < nLayers; iLayer++)
         {
-            papoLayers[iLayer]->RunDeferredCreationIfNecessary();
-            papoLayers[iLayer]->FlushDeferredInsert();
+            if (papoLayers[iLayer]->SyncToDisk() != OGRERR_NONE)
+                return nullptr;
         }
     }
 

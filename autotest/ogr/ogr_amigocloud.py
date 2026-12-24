@@ -966,3 +966,45 @@ def test_ogr_amigocloud_insert_given_amigo_id(server):
                 lyr.CreateFeature(f)
     (row,) = server.rows(dataset_id)
     assert row["amigo_id"] == "0123456789abcdef" * 2
+
+
+@pytest.mark.parametrize("flush", ["SyncToDisk", "FlushCache", "Close", "ExecuteSQL"])
+def test_ogr_amigocloud_insert_error(server, flush):
+
+    dataset_id = server.add_dataset("n:integer")
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f["n"] = 1
+
+    def flush_inserts():
+        if flush == "SyncToDisk":
+            return lyr.SyncToDisk()
+        if flush == "ExecuteSQL":
+            return ds.ExecuteSQL("SELECT 1")
+        return getattr(ds, flush)()
+
+    lyr.CreateFeature(f)
+    server.reply_once("POST", "/submit_change", 403, {"error": "permission denied"})
+    with pytest.raises(Exception, match=r"1 feature\(s\) could not be inserted"):
+        flush_inserts()
+    if flush != "Close":
+        lyr.CreateFeature(f)
+        flush_inserts()
+        assert [row["n"] for row in server.rows(dataset_id)] == [1]
+
+
+def test_ogr_amigocloud_insert_error_return_codes(server):
+
+    dataset_id = server.add_dataset("n:integer")
+    with gdaltest.disable_exceptions(), gdal.quiet_errors():
+        ds = open_dataset(dataset_id, update=True)
+        lyr = ds.GetLayer(0)
+        for flush, expected in (
+            (lyr.SyncToDisk, ogr.OGRERR_FAILURE),
+            (ds.FlushCache, gdal.CE_Failure),
+            (ds.Close, gdal.CE_Failure),
+        ):
+            lyr.CreateFeature(ogr.Feature(lyr.GetLayerDefn()))
+            server.reply_once("POST", "/submit_change", 403, {"error": "denied"})
+            assert flush() == expected

@@ -204,7 +204,8 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
         bDeferredCreation = FALSE;
     }
 
-    void FlushDeferredInsert();
+    OGRErr FlushDeferredInsert();
+    OGRErr SyncToDisk() override;
     bool IsDatasetExists();
 };
 
@@ -257,6 +258,7 @@ class OGRAmigoCloudDataSource final : public GDALDataset
     ~OGRAmigoCloudDataSource() override;
 
     int Open(const char *pszFilename, char **papszOpenOptions, int bUpdate);
+    CPLErr Close(GDALProgressFunc = nullptr, void * = nullptr) override;
 
     int GetLayerCount() const override
     {
