@@ -95,32 +95,14 @@ int OGRAmigoCloudResultLayer::IsOK()
 CPLString OGRAmigoCloudResultLayer::GetSRS_SQL(const char *pszGeomCol)
 {
     CPLString osSQL;
-    CPLString osLimitedSQL;
-
-    size_t nPos = osBaseSQL.ifind(" LIMIT ");
-    if (nPos != std::string::npos)
-    {
-        osLimitedSQL = osBaseSQL;
-        size_t nSize = osLimitedSQL.size();
-        for (size_t i = nPos + strlen(" LIMIT "); i < nSize; i++)
-        {
-            if (osLimitedSQL[i] == ' ' && osLimitedSQL[i - 1] == '0')
-            {
-                osLimitedSQL[i - 1] = '1';
-                break;
-            }
-            osLimitedSQL[i] = '0';
-        }
-    }
-    else
-        osLimitedSQL.Printf("%s LIMIT 1", osBaseSQL.c_str());
 
     /* Assuming that the SRID of the first non-NULL geometry applies */
     /* to geometries of all rows. */
+    const CPLString osGeomCol(OGRAMIGOCLOUDEscapeIdentifier(pszGeomCol));
     osSQL.Printf("SELECT srid, srtext FROM spatial_ref_sys WHERE srid IN "
-                 "(SELECT ST_SRID(%s) FROM (%s) ogr_subselect)",
-                 OGRAMIGOCLOUDEscapeIdentifier(pszGeomCol).c_str(),
-                 osLimitedSQL.c_str());
+                 "(SELECT ST_SRID(%s) FROM (%s\n) ogr_subselect "
+                 "WHERE %s IS NOT NULL LIMIT 1)",
+                 osGeomCol.c_str(), osBaseSQL.c_str(), osGeomCol.c_str());
 
     return osSQL;
 }

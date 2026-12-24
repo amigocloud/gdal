@@ -839,3 +839,16 @@ def test_ogr_amigocloud_page_size(server, page_size, requests):
     server.requests.clear()
     assert sorted(f["n"] for f in lyr) == list(range(1100))
     assert len(server.requests) == requests
+
+
+@pytest.mark.parametrize(
+    "suffix", ["", " LIMIT 5", " LIMIT 50 OFFSET 0", "\nLIMIT 1 --"]
+)
+def test_ogr_amigocloud_sql_srs(server, suffix):
+
+    dataset_id = server.add_dataset(
+        "geom:geometry:POINT", rows=[{"geom": ewkb("POINT (1 2)")}]
+    )
+    ds = open_dataset(dataset_id)
+    with ds.ExecuteSQL(f"SELECT * FROM dataset_{dataset_id}{suffix}") as lyr:
+        assert lyr.GetSpatialRef().GetAuthorityCode(None) == "4326"

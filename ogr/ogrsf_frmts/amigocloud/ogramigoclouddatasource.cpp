@@ -902,7 +902,7 @@ OGRLayer *OGRAmigoCloudDataSource::ExecuteSQLInternal(
         }
     }
 
-    /* Remove trailing semicolons, since a LIMIT clause may be added */
+    /* Remove trailing semicolons, since the query is used as a subquery */
     std::string osSQL(pszSQLCommand);
     const size_t nLast = osSQL.find_last_not_of("; \t\r\n");
     osSQL.resize(nLast == std::string::npos ? 0 : nLast + 1);
