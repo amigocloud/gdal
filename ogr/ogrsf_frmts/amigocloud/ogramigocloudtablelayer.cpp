@@ -558,7 +558,9 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
         bool bMustComma = false;
         for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
         {
-            if (!poFeature->IsFieldSet(i))
+            // amigo_id identifies the row and cannot be changed
+            if (!poFeature->IsFieldSet(i) ||
+                osFIDColName == poFeatureDefn->GetFieldDefn(i)->GetNameRef())
                 continue;
 
             if (bMustComma)

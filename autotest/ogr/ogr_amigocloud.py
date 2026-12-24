@@ -598,3 +598,18 @@ def test_ogr_amigocloud_update_special_characters(server, value):
             (row,) = server.rows(dataset_id)
             assert row["name"] == value
             assert row["n"] == 10 + i
+
+
+def test_ogr_amigocloud_update_does_not_set_amigo_id(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    f = lyr.GetNextFeature()
+    f["n"] = 2
+    with gdaltest.disable_exceptions():
+        lyr.SetFeature(f)
+    (request,) = server.sent("POST", "/sql")
+    sql = json.loads(request[3])["query"]
+    assert "n" in sql
+    assert "amigo_id" not in sql[: sql.index("WHERE")]
