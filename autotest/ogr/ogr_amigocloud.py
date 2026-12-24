@@ -1018,11 +1018,12 @@ def test_ogr_amigocloud_insert_error_return_codes(server):
 def test_ogr_amigocloud_insert_job(server, jobs_allowed):
 
     server.jobs_allowed = jobs_allowed
-    dataset_id = server.add_dataset("geom:geometry:POINT")
+    dataset_id = server.add_dataset("n:integer")
+    server.datasets[dataset_id]["schema"][0]["nullable"] = False
     ds = open_dataset(dataset_id, update=True)
     lyr = ds.GetLayer(0)
     f = ogr.Feature(lyr.GetLayerDefn())
-    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (1 2)"))
+    f["n"] = 1
     lyr.CreateFeature(f)
     gdal.ErrorReset()
     lyr.SyncToDisk()
@@ -1031,7 +1032,7 @@ def test_ogr_amigocloud_insert_job(server, jobs_allowed):
 
     # All rows are refused because of the second one
     lyr.CreateFeature(f)
-    f.SetGeometry(ogr.CreateGeometryFromWkt("LINESTRING (1 2,3 4)"))
+    f["n"] = None
     lyr.CreateFeature(f)
     with gdaltest.disable_exceptions(), gdaltest.error_raised(gdal.CE_Failure):
         assert lyr.SyncToDisk() == ogr.OGRERR_FAILURE
@@ -1368,3 +1369,59 @@ def test_ogr_amigocloud_missing_dataset(server, update):
         open_dataset(5555, update=update)
     with pytest.raises(Exception, match="Dataset 5555 not found in project 1234"):
         open_dataset(dataset_id, 5555, update=update)
+
+
+@pytest.mark.parametrize(
+    "column_type,wkt,expected",
+    [
+        (
+            "MULTIPOLYGON",
+            "POLYGON ((0 0,0 1,1 1,0 0))",
+            "MULTIPOLYGON (((0 0,0 1,1 1,0 0)))",
+        ),
+        ("MULTIPOINT", "POINT (1 2)", "MULTIPOINT ((1 2))"),
+        ("MULTILINESTRING", "LINESTRING (1 2,3 4)", "MULTILINESTRING ((1 2,3 4))"),
+        ("POINT", "POINT Z (1 2 3)", "POINT (1 2)"),
+        ("POINTZ", "POINT (1 2)", "POINT Z (1 2 0)"),
+        ("GEOMETRY", "POINT Z (1 2 3)", "POINT Z (1 2 3)"),
+        ("POINT", "LINESTRING (1 2,3 4)", None),
+        ("MULTIPOLYGON", "MULTIPOINT ((1 2))", None),
+        ("POLYGON", "MULTIPOLYGON (((0 0,0 1,1 1,0 0)))", None),
+    ],
+)
+@gdaltest.disable_exceptions()
+def test_ogr_amigocloud_write_geometry_type(server, column_type, wkt, expected):
+
+    dataset_id = server.add_dataset(f"geom:geometry:{column_type}", "n:integer")
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+
+    def stored():
+        return [
+            row["geom"] and split_ewkb(row["geom"])[2].ExportToIsoWkt()
+            for row in server.rows(dataset_id)
+        ]
+
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+    with gdal.quiet_errors():
+        ret = lyr.CreateFeature(f)
+    if expected is None:
+        assert ret == ogr.OGRERR_UNSUPPORTED_GEOMETRY_TYPE
+        assert "cannot be written in column geom" in gdal.GetLastErrorMsg()
+        f.SetGeometry(None)
+        assert lyr.CreateFeature(f) == ogr.OGRERR_NONE
+    else:
+        assert ret == ogr.OGRERR_NONE
+    assert lyr.SyncToDisk() == ogr.OGRERR_NONE
+    assert stored() == [expected]
+
+    server.db.execute(f"UPDATE dataset_{dataset_id} SET geom = NULL")
+    f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+    with gdal.quiet_errors():
+        ret = lyr.SetFeature(f)
+    if expected is None:
+        assert ret == ogr.OGRERR_UNSUPPORTED_GEOMETRY_TYPE
+    else:
+        assert ret == ogr.OGRERR_NONE
+    assert stored() == [expected]

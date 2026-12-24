@@ -153,6 +153,62 @@ static std::string GetFieldAsText(const OGRFeature *poFeature, int iField)
 }
 
 /************************************************************************/
+/*                           GeometryToEWKB()                           */
+/*                                                                      */
+/*      Convert to the type of the column if possible, as the server    */
+/*      refuses other types. Return an empty string otherwise.          */
+/************************************************************************/
+
+static std::string GeometryToEWKB(const OGRGeometry *poGeom,
+                                  const OGRGeomFieldDefn *poGeomFieldDefn)
+{
+    const OGRwkbGeometryType eTargetType = poGeomFieldDefn->GetType();
+    std::unique_ptr<OGRGeometry> poNewGeom;
+    if (wkbFlatten(eTargetType) != wkbUnknown &&
+        poGeom->getGeometryType() != eTargetType)
+    {
+        const OGRwkbGeometryType eFlatType =
+            wkbFlatten(poGeom->getGeometryType());
+        const OGRwkbGeometryType eFlatTargetType = wkbFlatten(eTargetType);
+        if (eFlatType != eFlatTargetType &&
+            OGR_GT_GetCollection(eFlatType) != eFlatTargetType)
+        {
+            CPLError(CE_Failure, CPLE_NotSupported,
+                     "A geometry of type %s cannot be written in column %s of "
+                     "type %s",
+                     OGRGeometryTypeToName(poGeom->getGeometryType()),
+                     poGeomFieldDefn->GetNameRef(),
+                     OGRGeometryTypeToName(eTargetType));
+            return std::string();
+        }
+        if (OGR_GT_HasZ(poGeom->getGeometryType()) && !OGR_GT_HasZ(eTargetType))
+        {
+            CPLErrorOnce(CE_Warning, CPLE_AppDefined,
+                         "Z values are not written, since column %s is 2D",
+                         poGeomFieldDefn->GetNameRef());
+        }
+        poNewGeom = OGRGeometryFactory::forceTo(
+            std::unique_ptr<OGRGeometry>(poGeom->clone()), eTargetType);
+        if (poNewGeom == nullptr)
+            return std::string();
+        // Does nothing if forceTo() has already done it
+        poNewGeom->set3D(OGR_GT_HasZ(eTargetType));
+        poNewGeom->setMeasured(OGR_GT_HasM(eTargetType));
+        poGeom = poNewGeom.get();
+    }
+
+    int nSRID =
+        cpl::down_cast<const OGRAmigoCloudGeomFieldDefn *>(poGeomFieldDefn)
+            ->nSRID;
+    if (nSRID == 0)
+        nSRID = 4326;
+    char *pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 2);
+    const std::string osEWKB(pszEWKB);
+    CPLFree(pszEWKB);
+    return osEWKB;
+}
+
+/************************************************************************/
 /*                          GenerateAmigoId()                           */
 /*                                                                      */
 /*      Random UUID, written as 32 hexadecimal characters.              */
@@ -665,26 +721,11 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
                       poFeatureDefn->GetGeomFieldDefn(i)->GetNameRef())
                << "\":";
 
-        OGRAmigoCloudGeomFieldDefn *poGeomFieldDefn =
-            cpl::down_cast<OGRAmigoCloudGeomFieldDefn *>(
-                poFeatureDefn->GetGeomFieldDefn(i));
-        int nSRID = poGeomFieldDefn->nSRID;
-        if (nSRID == 0)
-            nSRID = 4326;
-        char *pszEWKB = nullptr;
-        if (wkbFlatten(poGeom->getGeometryType()) == wkbPolygon &&
-            wkbFlatten(GetGeomType()) == wkbMultiPolygon)
-        {
-            OGRMultiPolygon *poNewGeom = new OGRMultiPolygon();
-            poNewGeom->addGeometry(poGeom);
-            pszEWKB = OGRGeometryToHexEWKB(poNewGeom, nSRID, 2, 2);
-            delete poNewGeom;
-        }
-        else
-
-            pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 2);
-        record << "\"" << pszEWKB << "\"";
-        CPLFree(pszEWKB);
+        const std::string osEWKB =
+            GeometryToEWKB(poGeom, poFeatureDefn->GetGeomFieldDefn(i));
+        if (osEWKB.empty())
+            return OGRERR_UNSUPPORTED_GEOMETRY_TYPE;
+        record << "\"" << osEWKB << "\"";
 
         counter++;
     }
@@ -909,17 +950,11 @@ OGRErr OGRAmigoCloudTableLayer::IUpdateFeature(
         }
         else
         {
-            OGRAmigoCloudGeomFieldDefn *poGeomFieldDefn =
-                cpl::down_cast<OGRAmigoCloudGeomFieldDefn *>(
-                    poFeatureDefn->GetGeomFieldDefn(i));
-            int nSRID = poGeomFieldDefn->nSRID;
-            if (nSRID == 0)
-                nSRID = 4326;
-            char *pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 2);
-            osSQL += "'";
-            osSQL += pszEWKB;
-            osSQL += "'";
-            CPLFree(pszEWKB);
+            const std::string osEWKB =
+                GeometryToEWKB(poGeom, poFeatureDefn->GetGeomFieldDefn(i));
+            if (osEWKB.empty())
+                return OGRERR_UNSUPPORTED_GEOMETRY_TYPE;
+            osSQL += "'" + osEWKB + "'";
         }
     }
 
