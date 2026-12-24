@@ -15,6 +15,7 @@
 #include "ogr_amigocloud.h"
 #include "ogr_pgdump.h"
 #include "ogrlibjsonutils.h"
+#include <algorithm>
 #include <sstream>
 
 CPLString OGRAMIGOCLOUDGetOptionValue(const char *pszFilename,
@@ -573,15 +574,6 @@ json_object *OGRAmigoCloudDataSource::RunPOST(const char *pszURL,
                 json_object_put(poObj);
                 return nullptr;
             }
-            json_object *poJob = CPL_json_object_object_get(poObj, "job");
-            if (poJob != nullptr)
-            {
-                const char *job = json_object_get_string(poJob);
-                if (job != nullptr)
-                {
-                    waitForJobToFinish(job);
-                }
-            }
         }
         else
         {
@@ -593,46 +585,111 @@ json_object *OGRAmigoCloudDataSource::RunPOST(const char *pszURL,
     return poObj;
 }
 
-bool OGRAmigoCloudDataSource::waitForJobToFinish(const char *jobId)
-{
-    std::stringstream url;
-    url << std::string(GetAPIURL()) << "/me/jobs/" << std::string(jobId);
-    int count = 0;
-    while (count < 5)
-    {
-        count++;
-        json_object *result = RunGET(url.str().c_str());
-        if (result == nullptr)
-        {
-            CPLError(CE_Failure, CPLE_AppDefined, "waitForJobToFinish failed.");
-            return false;
-        }
+/************************************************************************/
+/*                          GetInsertStatus()                           */
+/*                                                                      */
+/*      Status of the job that inserts rows. osAmigoId is one of them.  */
+/*      The server inserts all the rows of a job, or none.              */
+/************************************************************************/
 
+OGRAmigoCloudDataSource::JobStatus OGRAmigoCloudDataSource::GetInsertStatus(
+    const char *pszJobId, const CPLString &osTableName,
+    const std::string &osAmigoId, std::string &osError)
+{
+    CPLErrorStateBackuper oErrorStateBackuper(CPLQuietErrorHandler);
+    JobStatus eStatus = JobStatus::PENDING;
+
+    json_object *poObj =
+        RunGET((std::string(GetAPIURL()) + "/me/jobs/" + pszJobId).c_str());
+    if (poObj != nullptr)
+    {
+        const char *pszStatus =
+            json_object_get_string(CPL_json_object_object_get(poObj, "status"));
+        if (pszStatus != nullptr && EQUAL(pszStatus, "SUCCESS"))
+            eStatus = JobStatus::SUCCESS;
+        else if (pszStatus != nullptr && EQUAL(pszStatus, "FAILURE"))
         {
-            int type = json_object_get_type(result);
-            if (type == json_type_object)
+            eStatus = JobStatus::FAILURE;
+            osError = json_object_to_json_string(poObj);
+        }
+        json_object_put(poObj);
+        return eStatus;
+    }
+
+    // Project tokens are not allowed to read jobs, but they can read the last
+    // changes that failed.
+    poObj = RunGET(CPLSPrintf("%s/projects/%s/failed_changesets?limit=10",
+                              GetAPIURL(), pszProjectId));
+    json_object *poResults =
+        poObj ? CPL_json_object_object_get(poObj, "results") : nullptr;
+    if (poResults != nullptr &&
+        json_object_get_type(poResults) == json_type_array)
+    {
+        const auto nResults = json_object_array_length(poResults);
+        for (auto i = decltype(nResults){0}; i < nResults; ++i)
+        {
+            json_object *poResult = json_object_array_get_idx(poResults, i);
+            if (strstr(json_object_to_json_string(poResult), osAmigoId.c_str()))
             {
-                json_object *poStatus =
-                    CPL_json_object_object_get(result, "status");
-                const char *status = json_object_get_string(poStatus);
-                if (status != nullptr)
-                {
-                    if (std::string(status) == "SUCCESS")
-                    {
-                        return true;
-                    }
-                    else if (std::string(status) == "FAILURE")
-                    {
-                        CPLError(CE_Failure, CPLE_AppDefined, "Job failed : %s",
-                                 json_object_get_string(result));
-                        return false;
-                    }
-                }
+                eStatus = JobStatus::FAILURE;
+                const char *pszError = json_object_get_string(
+                    CPL_json_object_object_get(poResult, "error"));
+                osError = pszError ? pszError : "";
+                break;
             }
         }
-        CPLSleep(1.0);  // Sleep 1 sec.
     }
-    return false;
+    json_object_put(poObj);
+    if (eStatus == JobStatus::FAILURE)
+        return eStatus;
+
+    poObj = RunSQL(CPLSPrintf(
+        "SELECT amigo_id FROM %s WHERE amigo_id = '%s'",
+        OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str(), osAmigoId.c_str()));
+    if (OGRAMIGOCLOUDGetSingleRow(poObj) != nullptr)
+        eStatus = JobStatus::SUCCESS;
+    json_object_put(poObj);
+    return eStatus;
+}
+
+/************************************************************************/
+/*                           WaitForInsert()                            */
+/************************************************************************/
+
+bool OGRAmigoCloudDataSource::WaitForInsert(const char *pszJobId,
+                                            const CPLString &osTableName,
+                                            const std::string &osAmigoId)
+{
+    const double dfTimeout =
+        CPLAtof(CPLGetConfigOption("AMIGOCLOUD_JOB_TIMEOUT", "300"));
+    double dfWaited = 0;
+    double dfDelay = 0.25;
+    while (true)
+    {
+        std::string osError;
+        const JobStatus eStatus =
+            GetInsertStatus(pszJobId, osTableName, osAmigoId, osError);
+        if (eStatus == JobStatus::SUCCESS)
+            return true;
+        if (eStatus == JobStatus::FAILURE)
+        {
+            CPLError(CE_Failure, CPLE_AppDefined, "Job failed : %s",
+                     osError.c_str());
+            return false;
+        }
+        if (dfWaited >= dfTimeout)
+        {
+            CPLError(CE_Failure, CPLE_AppDefined,
+                     "Job %s did not finish in %.0f seconds. The server may "
+                     "still run it. The AMIGOCLOUD_JOB_TIMEOUT configuration "
+                     "option can be increased.",
+                     pszJobId, dfTimeout);
+            return false;
+        }
+        CPLSleep(dfDelay);
+        dfWaited += dfDelay;
+        dfDelay = std::min(2 * dfDelay, 5.0);
+    }
 }
 
 bool OGRAmigoCloudDataSource::TruncateDataset(const CPLString &tableName)

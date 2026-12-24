@@ -130,6 +130,13 @@ The following configuration options are available:
 
       Can be used to point to another server.
 
+-  .. config:: AMIGOCLOUD_JOB_TIMEOUT
+      :choices: <seconds>
+      :default: 300
+      :since: 3.14
+
+      How long to wait for the server to insert features.
+
 -  .. config:: AMIGOCLOUD_PAGE_SIZE
       :choices: <integer>
       :default: 1000

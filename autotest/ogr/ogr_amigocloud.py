@@ -105,6 +105,7 @@ class FakeAmigoCloud(ThreadingHTTPServer):
         self.jobs = {}
         self.failed_changesets = []
         self.jobs_allowed = True  # False with a project token
+        self.jobs_pending = False  # True if jobs never finish
         self.db = sqlite3.connect(
             ":memory:", check_same_thread=False, isolation_level=None
         )
@@ -263,6 +264,8 @@ class FakeAmigoCloud(ThreadingHTTPServer):
         """Changes run in a job, so errors are not part of the reply"""
         job = str(uuid.uuid4())
         self.jobs[job] = "SUCCESS"
+        if self.jobs_pending:
+            return {"job": job}
         self.db.execute("BEGIN")
         try:
             for change in changeset:
@@ -306,7 +309,8 @@ class FakeAmigoCloud(ThreadingHTTPServer):
         if m := re.fullmatch("/me/jobs/(.+)", path):
             if not self.jobs_allowed:
                 raise Refused(401, {"error_code": "project_token_limit"})
-            return 200, {"status": self.jobs[m.group(1)]}
+            status = "PENDING" if self.jobs_pending else self.jobs[m.group(1)]
+            return 200, {"status": status}
         path = re.sub("^/users/0", "", path)
         if not path.startswith("/projects/1234/"):
             raise Refused(404, {"detail": "Not found."})
@@ -1008,3 +1012,41 @@ def test_ogr_amigocloud_insert_error_return_codes(server):
             lyr.CreateFeature(ogr.Feature(lyr.GetLayerDefn()))
             server.reply_once("POST", "/submit_change", 403, {"error": "denied"})
             assert flush() == expected
+
+
+@pytest.mark.parametrize("jobs_allowed", [True, False])
+def test_ogr_amigocloud_insert_job(server, jobs_allowed):
+
+    server.jobs_allowed = jobs_allowed
+    dataset_id = server.add_dataset("geom:geometry:POINT")
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (1 2)"))
+    lyr.CreateFeature(f)
+    gdal.ErrorReset()
+    lyr.SyncToDisk()
+    assert gdal.GetLastErrorMsg() == ""
+    assert len(server.rows(dataset_id)) == 1
+
+    # All rows are refused because of the second one
+    lyr.CreateFeature(f)
+    f.SetGeometry(ogr.CreateGeometryFromWkt("LINESTRING (1 2,3 4)"))
+    lyr.CreateFeature(f)
+    with gdaltest.disable_exceptions(), gdaltest.error_raised(gdal.CE_Failure):
+        assert lyr.SyncToDisk() == ogr.OGRERR_FAILURE
+    assert len(server.rows(dataset_id)) == 1
+
+
+@pytest.mark.parametrize("jobs_allowed", [True, False])
+def test_ogr_amigocloud_insert_job_timeout(server, jobs_allowed):
+
+    server.jobs_allowed = jobs_allowed
+    server.jobs_pending = True
+    ds = open_dataset(server.add_dataset("n:integer"), update=True)
+    lyr = ds.GetLayer(0)
+    lyr.CreateFeature(ogr.Feature(lyr.GetLayerDefn()))
+    with gdal.config_option("AMIGOCLOUD_JOB_TIMEOUT", "0.5"), pytest.raises(
+        Exception, match="did not finish"
+    ):
+        lyr.SyncToDisk()

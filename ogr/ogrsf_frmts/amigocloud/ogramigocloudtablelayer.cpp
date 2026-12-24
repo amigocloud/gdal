@@ -392,9 +392,16 @@ OGRErr OGRAmigoCloudTableLayer::FlushDeferredInsert()
 
     json_object *poObj =
         poDS->RunPOST(url.str().c_str(), changeset.str().c_str());
-    const OGRErr eErr = poObj != nullptr ? OGRERR_NONE : OGRERR_FAILURE;
-    if (poObj != nullptr)
-        json_object_put(poObj);
+    const char *pszJobId =
+        poObj != nullptr
+            ? json_object_get_string(CPL_json_object_object_get(poObj, "job"))
+            : nullptr;
+    const OGRErr eErr =
+        pszJobId != nullptr && poDS->WaitForInsert(pszJobId, osTableName,
+                                                   osFirstDeferredAmigoId)
+            ? OGRERR_NONE
+            : OGRERR_FAILURE;
+    json_object_put(poObj);
 
     if (eErr != OGRERR_NONE)
     {
@@ -588,6 +595,8 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
     }
     record << "\"amigo_id\":\"" << amigo_id_value << "\"}";
 
+    if (vsDeferredInsertChangesets.empty())
+        osFirstDeferredAmigoId = amigo_id_value;
     vsDeferredInsertChangesets.push_back(record.str());
 
     const OGRAmigoCloudFID aFID(amigo_id_value, iNext);

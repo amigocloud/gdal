@@ -134,6 +134,7 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     CPLString osSELECTWithoutWHERE;
 
     std::vector<std::string> vsDeferredInsertChangesets;
+    std::string osFirstDeferredAmigoId;
     GIntBig nNextFID;
 
     int bDeferredCreation;
@@ -253,6 +254,18 @@ class OGRAmigoCloudDataSource final : public GDALDataset
     // TODO(schwehr): Can bHasOGRMetadataFunction be a bool?
     int bHasOGRMetadataFunction;
 
+    enum class JobStatus
+    {
+        PENDING,
+        SUCCESS,
+        FAILURE
+    };
+
+    JobStatus GetInsertStatus(const char *pszJobId,
+                              const CPLString &osTableName,
+                              const std::string &osAmigoId,
+                              std::string &osError);
+
   public:
     OGRAmigoCloudDataSource();
     ~OGRAmigoCloudDataSource() override;
@@ -331,7 +344,8 @@ class OGRAmigoCloudDataSource final : public GDALDataset
                                  bool bRunDeferredActions = false);
 
     bool ListDatasets();
-    bool waitForJobToFinish(const char *jobId);
+    bool WaitForInsert(const char *pszJobId, const CPLString &osTableName,
+                       const std::string &osAmigoId);
     bool TruncateDataset(const CPLString &tableName);
 };
 
