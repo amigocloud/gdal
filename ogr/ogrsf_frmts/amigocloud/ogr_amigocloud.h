@@ -144,6 +144,7 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     int nMaxChunkSize;
 
     void BuildWhere();
+    OGRErr RunUpdateOrDelete(const char *pszSQL);
 
     CPLString GetSRS_SQL(const char *pszGeomCol) override;
 

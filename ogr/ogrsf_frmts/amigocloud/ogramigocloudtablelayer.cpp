@@ -519,6 +519,29 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
 }
 
 /************************************************************************/
+/*                         RunUpdateOrDelete()                          */
+/*                                                                      */
+/*      Run a statement that changes one row, and check that it did.    */
+/************************************************************************/
+
+OGRErr OGRAmigoCloudTableLayer::RunUpdateOrDelete(const char *pszSQL)
+{
+    json_object *poObj = poDS->RunSQL(pszSQL);
+    if (poObj == nullptr)
+        return OGRERR_FAILURE;
+
+    OGRErr eRet = OGRERR_FAILURE;
+    json_object *poCount = CPL_json_object_object_get(poObj, "count");
+    if (poCount != nullptr && json_object_get_type(poCount) == json_type_int)
+    {
+        eRet = json_object_get_int64(poCount) > 0 ? OGRERR_NONE
+                                                  : OGRERR_NON_EXISTING_FEATURE;
+    }
+    json_object_put(poObj);
+    return eRet;
+}
+
+/************************************************************************/
 /*                            ISetFeature()                             */
 /************************************************************************/
 
@@ -637,31 +660,7 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
                             OGRAMIGOCLOUDEscapeIdentifier(osFIDColName).c_str(),
                             aFID.osAmigoId.c_str());
 
-        std::stringstream changeset;
-        changeset << "{\"query\": \"" << OGRAMIGOCLOUDJsonEncode(osSQL)
-                  << "\"}";
-        std::stringstream url;
-        url << std::string(poDS->GetAPIURL())
-            << "/users/0/projects/" + std::string(poDS->GetProjectId()) +
-                   "/sql";
-        json_object *poObj =
-            poDS->RunPOST(url.str().c_str(), changeset.str().c_str());
-
-        if (poObj != nullptr)
-        {
-            json_object *poCount = CPL_json_object_object_get(poObj, "count");
-            if (poCount != nullptr &&
-                json_object_get_type(poCount) == json_type_int)
-            {
-                if (json_object_get_int64(poCount) > 0)
-                {
-                    eRet = OGRERR_NONE;
-                }
-                else
-                    eRet = OGRERR_NON_EXISTING_FEATURE;
-            }
-            json_object_put(poObj);
-        }
+        eRet = RunUpdateOrDelete(osSQL);
     }
     return eRet;
 }
@@ -702,20 +701,7 @@ OGRErr OGRAmigoCloudTableLayer::DeleteFeature(GIntBig nFID)
                      OGRAMIGOCLOUDEscapeIdentifier(osFIDColName).c_str(),
                      aFID.osAmigoId.c_str());
 
-        std::stringstream changeset;
-        changeset << "{\"query\": \"" << OGRAMIGOCLOUDJsonEncode(osSQL)
-                  << "\"}";
-        std::stringstream url;
-        url << std::string(poDS->GetAPIURL())
-            << "/users/0/projects/" + std::string(poDS->GetProjectId()) +
-                   "/sql";
-        json_object *poObj =
-            poDS->RunPOST(url.str().c_str(), changeset.str().c_str());
-        if (poObj != nullptr)
-        {
-            json_object_put(poObj);
-            eRet = OGRERR_NONE;
-        }
+        eRet = RunUpdateOrDelete(osSQL);
     }
     return eRet;
 }

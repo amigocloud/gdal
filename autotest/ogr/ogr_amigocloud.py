@@ -628,3 +628,15 @@ def test_ogr_amigocloud_update_return_code(server):
     server.db.execute(f"DELETE FROM dataset_{dataset_id}")
     with pytest.raises(Exception, match="Non existing feature"):
         lyr.SetFeature(f)
+
+
+def test_ogr_amigocloud_delete_missing_feature(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    fid = lyr.GetNextFeature().GetFID()
+    assert lyr.DeleteFeature(fid) == ogr.OGRERR_NONE
+    assert not server.rows(dataset_id)
+    with gdaltest.disable_exceptions():
+        assert lyr.DeleteFeature(fid) == ogr.OGRERR_NON_EXISTING_FEATURE
