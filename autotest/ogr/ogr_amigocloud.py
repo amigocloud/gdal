@@ -385,7 +385,7 @@ class FakeAmigoCloudHandler(BaseHTTPRequestHandler):
 @pytest.fixture()
 def server():
     server = FakeAmigoCloud()
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     with gdal.config_options(
         {"AMIGOCLOUD_API_URL": server.url, "AMIGOCLOUD_API_KEY": TOKEN}
