@@ -435,12 +435,12 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
         {
             OGRMultiPolygon *poNewGeom = new OGRMultiPolygon();
             poNewGeom->addGeometry(poGeom);
-            pszEWKB = OGRGeometryToHexEWKB(poNewGeom, nSRID, 2, 1);
+            pszEWKB = OGRGeometryToHexEWKB(poNewGeom, nSRID, 2, 2);
             delete poNewGeom;
         }
         else
 
-            pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 1);
+            pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 2);
         record << "\"" << pszEWKB << "\"";
         CPLFree(pszEWKB);
 
@@ -647,7 +647,7 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
                 int nSRID = poGeomFieldDefn->nSRID;
                 if (nSRID == 0)
                     nSRID = 4326;
-                char *pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 1);
+                char *pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 2);
                 osSQL += "'";
                 osSQL += pszEWKB;
                 osSQL += "'";

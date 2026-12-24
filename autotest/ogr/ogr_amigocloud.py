@@ -893,3 +893,21 @@ def test_ogr_amigocloud_write_real(server, value, expected):
         f["n"] = 1
         lyr.SetFeature(f)
         assert [row["x"] for row in server.rows(dataset_id)] == [expected]
+
+
+def test_ogr_amigocloud_write_empty_point(server):
+
+    dataset_id = server.add_dataset("geom:geometry:POINT", "n:integer")
+    with open_dataset(dataset_id, update=True) as ds:
+        lyr = ds.GetLayer(0)
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt("POINT EMPTY"))
+        lyr.CreateFeature(f)
+        f = lyr.GetNextFeature()
+        assert f.GetGeometryRef().ExportToWkt() == "POINT EMPTY"
+        f["n"] = 1
+        lyr.SetFeature(f)
+        lyr.ResetReading()
+        f = lyr.GetNextFeature()
+        assert f["n"] == 1
+        assert f.GetGeometryRef().ExportToWkt() == "POINT EMPTY"
