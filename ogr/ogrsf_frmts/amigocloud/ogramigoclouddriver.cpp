@@ -93,6 +93,9 @@ void RegisterOGRAmigoCloud()
         "<OpenOptionList>"
         "  <Option name='AMIGOCLOUD_API_KEY' type='string' "
         "description='AmigoCLoud API token'/>"
+        "  <Option name='AMIGOCLOUD_API_URL' type='string' "
+        "description='URL of the AmigoCloud API' "
+        "default='https://app.amigocloud.com/api/v1'/>"
         "  <Option name='OVERWRITE' type='boolean' description='Whether to "
         "overwrite an existing table without deleting it' default='NO'/>"
         "</OpenOptionList>");

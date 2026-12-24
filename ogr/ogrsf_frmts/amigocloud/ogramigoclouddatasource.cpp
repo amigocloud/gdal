@@ -28,7 +28,7 @@ CPLString OGRAMIGOCLOUDGetOptionValue(const char *pszFilename,
 
 OGRAmigoCloudDataSource::OGRAmigoCloudDataSource()
     : pszProjectId(nullptr), papoLayers(nullptr), nLayers(0), bReadWrite(false),
-      bUseHTTPS(true), bMustCleanPersistent(false), bHasOGRMetadataFunction(-1)
+      bMustCleanPersistent(false), bHasOGRMetadataFunction(-1)
 {
 }
 
@@ -231,6 +231,11 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
         return FALSE;
     }
 
+    osAPIURL = CSLFetchNameValueDef(
+        papszOpenOptionsIn, "AMIGOCLOUD_API_URL",
+        CPLGetConfigOption("AMIGOCLOUD_API_URL",
+                           "https://app.amigocloud.com/api/v1"));
+
     osAPIKey =
         CSLFetchNameValueDef(papszOpenOptionsIn, "AMIGOCLOUD_API_KEY", "");
     if (osAPIKey.empty())
@@ -332,14 +337,7 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
 
 const char *OGRAmigoCloudDataSource::GetAPIURL() const
 {
-    const char *pszAPIURL = CPLGetConfigOption("AMIGOCLOUD_API_URL", nullptr);
-    if (pszAPIURL)
-        return pszAPIURL;
-
-    else if (bUseHTTPS)
-        return CPLSPrintf("https://app.amigocloud.com/api/v1");
-    else
-        return CPLSPrintf("http://app.amigocloud.com/api/v1");
+    return osAPIURL.c_str();
 }
 
 /************************************************************************/

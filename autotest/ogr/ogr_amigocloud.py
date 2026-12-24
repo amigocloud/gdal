@@ -1734,3 +1734,11 @@ def test_ogr_amigocloud_api_key(server, option, connection, config):
             gdal.OF_VECTOR,
             open_options={"AMIGOCLOUD_API_KEY": option} if option else {},
         )
+
+
+def test_ogr_amigocloud_api_url(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    with gdal.config_option("AMIGOCLOUD_API_URL", "http://127.0.0.1:1/api/v1"):
+        ds = open_dataset(dataset_id, open_options={"AMIGOCLOUD_API_URL": server.url})
+        assert ds.GetLayer(0).GetFeatureCount() == 1

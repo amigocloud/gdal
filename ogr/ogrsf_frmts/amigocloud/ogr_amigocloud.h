@@ -239,8 +239,7 @@ class OGRAmigoCloudDataSource final : public GDALDataset
     bool bReadWrite;
     bool bOpenedSingleDataset = false;  // with datasets=ID
 
-    bool bUseHTTPS;
-
+    std::string osAPIURL{};
     CPLString osAPIKey;
 
     bool bMustCleanPersistent;
