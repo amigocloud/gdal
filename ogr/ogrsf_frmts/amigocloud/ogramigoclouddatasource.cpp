@@ -263,7 +263,14 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
         if (nLayers == 1 &&
             CPLFetchBool(papszOpenOptionsIn, "OVERWRITE", false))
         {
-            TruncateDataset(papoLayers[0]->GetTableName());
+            if (!bReadWrite)
+            {
+                CPLError(CE_Failure, CPLE_AppDefined,
+                         "The OVERWRITE open option requires update mode");
+                return FALSE;
+            }
+            if (!TruncateDataset(papoLayers[0]->GetTableName()))
+                return FALSE;
         }
         return TRUE;
     }
@@ -610,24 +617,14 @@ bool OGRAmigoCloudDataSource::waitForJobToFinish(const char *jobId)
 
 bool OGRAmigoCloudDataSource::TruncateDataset(const CPLString &tableName)
 {
-    std::stringstream changeset;
-    changeset << "[{\"type\":\"DML\",\"entity\":\"" << tableName << "\",";
-    changeset << "\"parent\":null,\"action\":\"TRUNCATE\",\"data\":null}]";
-    SubmitChangeset(changeset.str());
+    // The reply is sent when the rows are deleted, unlike with a TRUNCATE
+    // change, which runs in a job.
+    json_object *poObj = RunSQL(
+        ("DELETE FROM " + OGRAMIGOCLOUDEscapeIdentifier(tableName)).c_str());
+    if (poObj == nullptr)
+        return false;
+    json_object_put(poObj);
     return true;
-}
-
-void OGRAmigoCloudDataSource::SubmitChangeset(const CPLString &json)
-{
-    std::stringstream url;
-    url << std::string(GetAPIURL())
-        << "/users/0/projects/" + std::string(GetProjectId()) +
-               "/submit_changeset";
-    std::stringstream changeset;
-    changeset << "{\"changeset\":\"" << OGRAMIGOCLOUDJsonEncode(json) << "\"}";
-    json_object *poObj = RunPOST(url.str().c_str(), changeset.str().c_str());
-    if (poObj != nullptr)
-        json_object_put(poObj);
 }
 
 /************************************************************************/

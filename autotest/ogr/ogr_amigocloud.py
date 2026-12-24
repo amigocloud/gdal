@@ -662,3 +662,25 @@ def test_ogr_amigocloud_refused_by_server(server, status):
         if status != 200:
             server.reply_once("DELETE", f"/datasets/{dataset_id}", status, refused)
             assert ds.DeleteLayer(0) == ogr.OGRERR_FAILURE
+
+
+def test_ogr_amigocloud_overwrite(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}, {"n": 2}])
+    options = ["OVERWRITE=YES"]
+
+    with pytest.raises(Exception, match="requires update mode"):
+        open_dataset(dataset_id, open_options=options)
+    assert len(server.rows(dataset_id)) == 2
+
+    server.reply_once("POST", "/sql", 403, {"error": "permission denied"})
+    with pytest.raises(Exception, match="permission denied"):
+        open_dataset(dataset_id, update=True, open_options=options)
+    assert len(server.rows(dataset_id)) == 2
+
+    with open_dataset(dataset_id, update=True, open_options=options) as ds:
+        assert not server.rows(dataset_id)
+        f = ogr.Feature(ds.GetLayer(0).GetLayerDefn())
+        f["n"] = 3
+        ds.GetLayer(0).CreateFeature(f)
+    assert [row["n"] for row in server.rows(dataset_id)] == [3]

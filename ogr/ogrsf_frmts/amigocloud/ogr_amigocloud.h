@@ -333,7 +333,6 @@ class OGRAmigoCloudDataSource final : public GDALDataset
     bool ListDatasets();
     bool waitForJobToFinish(const char *jobId);
     bool TruncateDataset(const CPLString &tableName);
-    void SubmitChangeset(const CPLString &json);
 };
 
 #endif /* ndef OGR_AMIGOCLOUD_H_INCLUDED */
