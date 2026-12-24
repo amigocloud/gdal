@@ -829,7 +829,8 @@ json_object *OGRAmigoCloudDataSource::RunSQL(const char *pszUnescapedSQL)
     {
         osSQL += "?query=";
         char *pszEscaped = CPLEscapeString(pszUnescapedSQL, -1, CPLES_URL);
-        osSQL += pszEscaped;
+        // CPLES_URL keeps '+', which the server decodes as a space
+        osSQL += CPLString(pszEscaped).replaceAll("+", "%2B");
         CPLFree(pszEscaped);
         return RunGET(osSQL.c_str());
     }

@@ -726,3 +726,16 @@ def test_ogr_amigocloud_sql_without_statement(server, sql):
     ds = open_dataset(server.add_dataset("n:integer"))
     with pytest.raises(Exception, match="does not support"):
         ds.ExecuteSQL(sql)
+
+
+def test_ogr_amigocloud_plus_sign_in_query(server):
+
+    rows = [{"name": "+34 600"}, {"name": "a & b = 100%"}, {"name": "caf\u00e9"}]
+    dataset_id = server.add_dataset("name:string", rows=rows)
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    for row in rows:
+        lyr.SetAttributeFilter(f"name = '{row['name']}'")
+        assert [f["name"] for f in lyr] == [row["name"]]
+    with ds.ExecuteSQL("SELECT 1 + 2 AS n") as sql_lyr:
+        assert sql_lyr.GetNextFeature()["n"] == 3
