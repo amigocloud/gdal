@@ -229,13 +229,13 @@ static std::string GenerateAmigoId()
 /************************************************************************/
 
 OGRAmigoCloudTableLayer::OGRAmigoCloudTableLayer(
-    OGRAmigoCloudDataSource *poDSIn, const char *pszName)
-    : OGRAmigoCloudLayer(poDSIn), osDatasetId(CPLString(pszName)), nNextFID(-1),
+    OGRAmigoCloudDataSource *poDSIn, const char *pszId, const char *pszName)
+    : OGRAmigoCloudLayer(poDSIn), osDatasetId(CPLString(pszId)), nNextFID(-1),
       bDeferredCreation(FALSE)
 {
     osTableName = CPLString("dataset_") + osDatasetId;
-    SetDescription(osDatasetId);
-    osName = osDatasetId;
+    osName = pszName ? pszName : pszId;
+    SetDescription(osName);
     nMaxChunkSize = static_cast<size_t>(
         std::clamp(
             CPLAtof(CPLGetConfigOption("AMIGOCLOUD_MAX_CHUNK_SIZE", "15")), 0.0,

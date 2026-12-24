@@ -135,7 +135,8 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     CPLString GetSRS_SQL(const char *pszGeomCol) override;
 
   public:
-    OGRAmigoCloudTableLayer(OGRAmigoCloudDataSource *poDS, const char *pszName);
+    OGRAmigoCloudTableLayer(OGRAmigoCloudDataSource *poDS, const char *pszId,
+                            const char *pszName = nullptr);
     ~OGRAmigoCloudTableLayer() override;
 
     const char *GetName() const override
@@ -357,7 +358,10 @@ class OGRAmigoCloudDataSource final : public GDALDataset
                                  const char *pszDialect = nullptr,
                                  bool bRunDeferredActions = false);
 
-    bool ListDatasets();
+    // Vector of (id, name)
+    bool ReadDatasetList(
+        std::vector<std::pair<std::string, std::string>> &aoDatasets);
+    void OpenAllDatasets(bool bPrint);
     static double GetJobTimeout();
     GIntBig GetLastFailedChangesetId();
     bool WaitForJob(const char *pszJobId, const Change &sChange);

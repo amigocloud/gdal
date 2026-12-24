@@ -40,8 +40,12 @@ Currently the following one is supported :
 
 If several parameters are specified, they must be separated by a space.
 
-If no dataset_id is provided, the driver will print list of available
-datasets for given project.
+Without this parameter, all the datasets of the project are opened in read-only
+mode, as layers with the name of the dataset. In update mode, no dataset is
+opened, and new ones can be created.
+
+If the ``datasets`` word is given without IDs, the driver prints the list of
+available datasets for the given project.
 
 For example: **"AmigoCloud:1234 datasets"**
 

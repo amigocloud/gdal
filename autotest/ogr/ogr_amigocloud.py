@@ -1826,3 +1826,50 @@ def test_ogr_amigocloud_generated_values(server):
     for i in range(2):
         assert lyr_defn.GetFieldDefn(i).IsNullable()
         assert lyr_defn.GetFieldDefn(i).GetDefault() is None
+
+
+def test_ogr_amigocloud_open_project(server):
+
+    ids = [
+        server.add_dataset("n:integer", name=f"dataset {i}", rows=[{"n": i}])
+        for i in range(120)
+    ]
+    ids.append(server.add_dataset("n:integer", name="dataset 5"))
+    server.requests.clear()
+    ds = gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR)
+    assert ds.GetLayerCount() == 121
+    # Definitions are read later
+    assert len(server.requests) <= 3
+    lyr = ds.GetLayerByName("dataset 110")
+    assert lyr.GetName() == lyr.GetDescription() == "dataset 110"
+    assert lyr.GetNextFeature()["n"] == 110
+    assert ds.GetLayer(120).GetName() == f"dataset 5_{ids[-1]}"
+    assert ds.GetLayer(120).GetFeatureCount() == 0
+    assert ds.GetLayerByName("missing") is None
+
+
+def test_ogr_amigocloud_open_project_for_update(server):
+
+    dataset_id = server.add_dataset("n:integer", name="test", rows=[{"n": 1}])
+    ds = gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE)
+    assert ds.GetLayerCount() == 0
+
+    # Must not delete the dataset with the same name
+    src_ds = gdal.GetDriverByName("MEM").CreateVector("")
+    src_ds.CreateLayer("test", geom_type=ogr.wkbNone)
+    gdal.VectorTranslate(
+        "AMIGOCLOUD:1234", src_ds, format="AmigoCloud", accessMode="overwrite"
+    )
+    assert len(server.datasets) == 2
+    assert len(server.rows(dataset_id)) == 1
+
+
+def test_ogr_amigocloud_project_without_list(server):
+
+    server.add_dataset("n:integer")
+    server.reply_once("GET", "/datasets/", 403, {"detail": "Forbidden"})
+    with gdaltest.error_raised(gdal.CE_Warning, match="Cannot list"):
+        ds = gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR)
+    assert ds.GetLayerCount() == 0
+    with ds.ExecuteSQL("SELECT 1 AS n") as lyr:
+        assert lyr.GetNextFeature()["n"] == 1

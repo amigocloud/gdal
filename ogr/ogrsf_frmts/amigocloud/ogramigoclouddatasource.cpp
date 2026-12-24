@@ -150,64 +150,96 @@ CPLString OGRAMIGOCLOUDGetOptionValue(const char *pszFilename,
     return osOptionValue;
 }
 
-bool OGRAmigoCloudDataSource::ListDatasets()
+/************************************************************************/
+/*                          ReadDatasetList()                           */
+/************************************************************************/
+
+bool OGRAmigoCloudDataSource::ReadDatasetList(
+    std::vector<std::pair<std::string, std::string>> &aoDatasets)
 {
-    std::stringstream url;
-    url << std::string(GetAPIURL()) << "/users/0/projects/"
-        << std::string(GetProjectId()) << "/datasets/?summary";
-    json_object *result = RunGET(url.str().c_str());
-    if (result == nullptr)
+    while (true)
     {
-        CPLError(CE_Failure, CPLE_AppDefined, "AmigoCloud:get failed.");
-        return false;
+        json_object *poObj = RunGET(CPLSPrintf(
+            "%s/users/0/projects/%s/datasets/"
+            "?summary&limit=100&offset=%d",
+            GetAPIURL(), GetProjectId(), static_cast<int>(aoDatasets.size())));
+        json_object *poResults =
+            poObj ? CPL_json_object_object_get(poObj, "results") : nullptr;
+        if (poResults == nullptr ||
+            json_object_get_type(poResults) != json_type_array)
+        {
+            json_object_put(poObj);
+            return false;
+        }
+        const auto nResults = json_object_array_length(poResults);
+        for (auto i = decltype(nResults){0}; i < nResults; ++i)
+        {
+            json_object *poDataset = json_object_array_get_idx(poResults, i);
+            const char *pszId = json_object_get_string(
+                CPL_json_object_object_get(poDataset, "id"));
+            const char *pszName = json_object_get_string(
+                CPL_json_object_object_get(poDataset, "name"));
+            aoDatasets.emplace_back(pszId ? pszId : "", pszName ? pszName : "");
+        }
+        const bool bLastPage = nResults == 0 || CPL_json_object_object_get(
+                                                    poObj, "next") == nullptr;
+        json_object_put(poObj);
+        if (bLastPage)
+            return true;
+    }
+}
+
+/************************************************************************/
+/*                          OpenAllDatasets()                           */
+/*                                                                      */
+/*      Add a layer for each dataset of the project.                    */
+/************************************************************************/
+
+void OGRAmigoCloudDataSource::OpenAllDatasets(bool bPrint)
+{
+    std::vector<std::pair<std::string, std::string>> aoDatasets;
+    {
+        // SQL queries do not need the list
+        CPLTurnFailureIntoWarningBackuper oFailureIntoWarning;
+        if (!ReadDatasetList(aoDatasets))
+        {
+            CPLError(CE_Warning, CPLE_AppDefined,
+                     "Cannot list the datasets of project %s", GetProjectId());
+            return;
+        }
     }
 
+    if (bPrint)
     {
-        auto type = json_object_get_type(result);
-        if (type == json_type_object)
-        {
-            json_object *poResults =
-                CPL_json_object_object_get(result, "results");
-            if (poResults != nullptr &&
-                json_object_get_type(poResults) == json_type_array)
-            {
-                CPLprintf("List of available datasets for project id: %s\n",
-                          GetProjectId());
-                CPLprintf("| id \t | name\n");
-                CPLprintf("|--------|-------------------\n");
-                const auto nSize = json_object_array_length(poResults);
-                for (auto i = decltype(nSize){0}; i < nSize; ++i)
-                {
-                    json_object *ds = json_object_array_get_idx(poResults, i);
-                    if (ds != nullptr)
-                    {
-                        const char *name = nullptr;
-                        int64_t dataset_id = 0;
-                        json_object *poName =
-                            CPL_json_object_object_get(ds, "name");
-                        if (poName != nullptr)
-                        {
-                            name = json_object_get_string(poName);
-                        }
-                        json_object *poId =
-                            CPL_json_object_object_get(ds, "id");
-                        if (poId != nullptr)
-                        {
-                            dataset_id = json_object_get_int64(poId);
-                        }
-                        if (name != nullptr)
-                        {
-                            std::stringstream str;
-                            str << "| " << dataset_id << "\t | " << name;
-                            CPLprintf("%s\n", str.str().c_str());
-                        }
-                    }
-                }
-            }
-        }
-        json_object_put(result);
+        CPLprintf("List of available datasets for project id: %s\n",
+                  GetProjectId());
+        CPLprintf("| id \t | name\n");
+        CPLprintf("|--------|-------------------\n");
+        for (const auto &[osId, osName] : aoDatasets)
+            CPLprintf("| %s\t | %s\n", osId.c_str(), osName.c_str());
     }
-    return true;
+
+    // In update mode, ogr2ogr -overwrite would delete the dataset that has the
+    // name of the source layer, so datasets must be given explicitly.
+    if (bReadWrite)
+        return;
+
+    papoLayers = static_cast<OGRAmigoCloudTableLayer **>(
+        CPLRealloc(papoLayers, (nLayers + aoDatasets.size()) *
+                                   sizeof(OGRAmigoCloudTableLayer *)));
+    for (const auto &[osId, osDatasetName] : aoDatasets)
+    {
+        if (osId.empty())
+            continue;
+        // Several datasets can have the same name
+        std::string osName(osDatasetName);
+        if (osName.empty())
+            osName = osId;
+        else if (GDALDataset::GetLayerByName(osName.c_str()) != nullptr)
+            osName += "_" + osId;
+        papoLayers[nLayers++] =
+            new OGRAmigoCloudTableLayer(this, osId.c_str(), osName.c_str());
+    }
 }
 
 /************************************************************************/
@@ -320,13 +352,12 @@ int OGRAmigoCloudDataSource::Open(const char *pszFilename,
         }
         return TRUE;
     }
-    else
-    {
-        // If 'datasets' word is in the filename, but no dataset id specified,
-        // print the list of available datasets
-        if (std::string(pszFilename).find("datasets") != std::string::npos)
-            ListDatasets();
-    }
+
+    // Print the list if the 'datasets' word is in the filename, but no dataset
+    // is specified
+    const bool bPrint = strstr(pszFilename, "datasets") != nullptr;
+    if (bPrint || !bReadWrite)
+        OpenAllDatasets(bPrint);
 
     return TRUE;
 }
