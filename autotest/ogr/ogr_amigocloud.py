@@ -1,0 +1,557 @@
+#!/usr/bin/env pytest
+# -*- coding: utf-8 -*-
+###############################################################################
+#
+# Project:  GDAL/OGR Test Suite
+# Purpose:  AmigoCloud driver testing.
+# Author:   Ragi Yaser Burhum
+#
+###############################################################################
+# Copyright (c) 2026, Ragi Yaser Burhum
+#
+# SPDX-License-Identifier: MIT
+###############################################################################
+
+import json
+import re
+import sqlite3
+import struct
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+from osgeo import gdal, ogr, osr
+
+pytestmark = pytest.mark.require_driver("AmigoCloud")
+
+TOKEN = "secret_token"
+COLUMN_TYPES = (
+    "string integer bigint float boolean date time datetime geometry json"
+).split()
+WKB_TYPES = {
+    1: "POINT",
+    2: "LINESTRING",
+    3: "POLYGON",
+    4: "MULTIPOINT",
+    5: "MULTILINESTRING",
+    6: "MULTIPOLYGON",
+    7: "GEOMETRYCOLLECTION",
+}
+
+
+###############################################################################
+# Minimal AmigoCloud server. SQL statements are run by SQLite, so the tests can
+# check what is really stored.
+
+
+def split_ewkb(ewkb):
+    """Return the SRID, the type name and the geometry of an hexadecimal EWKB"""
+    data = bytes.fromhex(ewkb)
+    wkb_type, srid = struct.unpack("<II", data[1:9])
+    assert wkb_type & 0x20000000, "no SRID in EWKB"
+    wkb_type &= ~0x20000000
+    has_z = wkb_type & 0x80000000 or 1000 <= wkb_type & 0xFFFF < 2000
+    name = WKB_TYPES[(wkb_type & 0xFFFF) % 1000] + ("Z" if has_z else "")
+    geom = ogr.CreateGeometryFromWkb(data[:1] + struct.pack("<I", wkb_type) + data[9:])
+    return srid, name, geom
+
+
+def ewkb(wkt, srid=4326):
+    wkb = ogr.CreateGeometryFromWkt(wkt).ExportToWkb(ogr.wkbNDR)
+    wkb_type = struct.unpack("<I", wkb[1:5])[0] | 0x20000000
+    return (wkb[:1] + struct.pack("<II", wkb_type, srid) + wkb[5:]).hex().upper()
+
+
+def sql_intersects_box(ewkb, minx, miny, maxx, maxy):
+    if ewkb is None:
+        return False
+    env = split_ewkb(ewkb)[2].GetEnvelope()
+    return env[0] <= maxx and env[1] >= minx and env[2] <= maxy and env[3] >= miny
+
+
+class SQLExtent:
+    def __init__(self):
+        self.geoms = ogr.Geometry(ogr.wkbGeometryCollection)
+
+    def step(self, ewkb):
+        if ewkb is not None:
+            self.geoms.AddGeometry(split_ewkb(ewkb)[2])
+
+    def finalize(self):
+        if self.geoms.IsEmpty():
+            return None
+        env = self.geoms.GetEnvelope()
+        return f"BOX({env[0]} {env[2]},{env[1]} {env[3]})"
+
+
+class Refused(Exception):
+    """Request refused by the server: HTTP status and JSON reply"""
+
+
+class FakeAmigoCloud(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), FakeAmigoCloudHandler)
+        self.url = f"http://127.0.0.1:{self.server_port}/api/v1"
+        self.lock = threading.Lock()
+        self.requests = []  # (method, path, query parameters, body)
+        self.replies = []  # replies forced by a test, see reply_once()
+        self.datasets = {}  # id -> {"name": ..., "schema": [...]}
+        self.jobs = {}
+        self.failed_changesets = []
+        self.jobs_allowed = True  # False with a project token
+        self.db = sqlite3.connect(
+            ":memory:", check_same_thread=False, isolation_level=None
+        )
+        self.db.create_function("current_schema", 0, lambda: "public")
+        self.db.create_function("Find_SRID", 3, lambda *args: 4326)
+        self.db.create_function("ST_SRID", 1, lambda g: g and split_ewkb(g)[0])
+        self.db.create_function("intersects_box", 5, sql_intersects_box)
+        self.db.create_aggregate("ST_Extent", 1, SQLExtent)
+        self.db.execute("CREATE TABLE spatial_ref_sys(srid, srtext)")
+        for code in (4326, 32633):
+            srs = osr.SpatialReference()
+            srs.ImportFromEPSG(code)
+            self.db.execute(
+                "INSERT INTO spatial_ref_sys VALUES (?, ?)", (code, srs.ExportToWkt())
+            )
+
+    # Functions used by the tests
+
+    def add_dataset(self, *columns, name="test", rows=()):
+        """Columns are "name:type" or "name:geometry:geometry_type". Return the ID"""
+        schema = []
+        for column in columns:
+            column = column.split(":")
+            schema.append({"name": column[0], "type": column[1], "nullable": True})
+            if column[1] == "geometry":
+                schema[-1]["geometry_type"] = column[2]
+        dataset_id = self.create(name, schema)
+        for row in rows:
+            self.insert(dataset_id, uuid.uuid4().hex, row)
+        return dataset_id
+
+    def rows(self, dataset_id):
+        """Stored rows, in insertion order"""
+        cur = self.db.execute(f"SELECT * FROM dataset_{dataset_id} ORDER BY rowid")
+        return [dict(zip([c[0] for c in cur.description], row)) for row in cur]
+
+    def reply_once(self, method, path, status, body):
+        """Force the reply to the next request to a path that ends with path"""
+        self.replies.append((method, path, status, body))
+
+    def sent(self, method, path=""):
+        """Requests received for a path that ends with path"""
+        return [r for r in self.requests if r[0] == method and r[1].endswith(path)]
+
+    # Implementation of the API
+
+    def create(self, name, schema):
+        for column in schema:
+            if not re.fullmatch(r"\w{1,63}", column["name"]):
+                raise Refused(
+                    400, {"schema": [f"'{column['name']}' is not a valid column name"]}
+                )
+            if column["type"] not in COLUMN_TYPES:
+                raise Refused(
+                    400, {"schema": [f"'{column['type']}' is not a valid column type"]}
+                )
+            column["name"] = column["name"].lower()
+        dataset_id = 1001 + len(self.datasets)
+        schema = schema + [{"name": "amigo_id", "type": "string", "nullable": False}]
+        self.datasets[dataset_id] = {"name": name, "schema": schema}
+        columns = ", ".join(f'"{column["name"]}"' for column in schema)
+        self.db.execute(f"CREATE TABLE dataset_{dataset_id} ({columns})")
+        return dataset_id
+
+    def insert(self, dataset_id, amigo_id, new):
+        """Insert a row, or update it if amigo_id exists"""
+        row = {"amigo_id": amigo_id}
+        if not re.fullmatch("[0-9a-f]{32}", amigo_id):
+            raise ValueError(f"invalid amigo_id {amigo_id}")
+        for column in self.datasets[dataset_id]["schema"]:
+            name, value = column["name"], new.get(column["name"])
+            if name == "amigo_id" or name not in new:
+                continue
+            if value is not None:
+                if column["type"] == "boolean" and not isinstance(value, bool):
+                    raise ValueError(
+                        f'column "{name}" is of type boolean but expression is of '
+                        f"type {type(value).__name__}"
+                    )
+                if column["type"] == "geometry":
+                    srid, geom_type, _ = split_ewkb(value)
+                    if srid != 4326:
+                        raise ValueError(f"Geometry SRID ({srid}) does not match")
+                    if column["geometry_type"] not in ("GEOMETRY", geom_type):
+                        raise ValueError(f"Geometry type ({geom_type}) does not match")
+            row[name] = value
+        for column in self.datasets[dataset_id]["schema"]:
+            if not column["nullable"] and row.get(column["name"]) is None:
+                raise ValueError(f'null value in column "{column["name"]}"')
+        table = f"dataset_{dataset_id}"
+        assignments = ", ".join(f'"{name}" = ?' for name in row)
+        if not self.db.execute(
+            f"UPDATE {table} SET {assignments} WHERE amigo_id = ?",
+            (*row.values(), amigo_id),
+        ).rowcount:
+            names = ", ".join(f'"{name}"' for name in row)
+            self.db.execute(
+                f"INSERT INTO {table} ({names}) VALUES ({', '.join('?' * len(row))})",
+                tuple(row.values()),
+            )
+
+    def run_sql(self, sql):
+        sql = re.sub(
+            r"(\"[^\"]+\") && 'BOX3D\((\S+) (\S+), (\S+) (\S+)\)'::box3d",
+            r"intersects_box(\1, \2, \3, \4, \5)",
+            sql,
+        )
+        try:
+            return self.db.execute(sql)
+        except sqlite3.Error as e:
+            raise Refused(400, {"query": sql, "error": str(e)})
+
+    def select(self, params):
+        sql = params["query"]
+        if not re.match(r"\s*\(*\s*(SELECT|WITH)\b", sql, re.I):
+            error = "The SQL API does not support this type of queries yet"
+            raise Refused(400, {"query": sql, "error": error})
+        cur = self.run_sql(sql)
+        rows = cur.fetchall()
+        limit = int(params.get("limit", 100))
+        if limit > 1000:
+            limit = 100
+        offset = int(params.get("offset", 0))
+        types = {}
+        for dataset_id in re.findall(r"dataset_(\d+)", sql):
+            for column in self.datasets[int(dataset_id)]["schema"]:
+                types[column["name"]] = column["type"]
+        columns = []
+        for i, description in enumerate(cur.description):
+            name = description[0]
+            if "(" in name:
+                name = name[: name.index("(")].lower()
+            value = next((row[i] for row in rows if row[i] is not None), None)
+            guess = {int: "integer", float: "float"}.get(type(value), "string")
+            columns.append({"name": name, "type": types.get(name, guess)})
+        data = []
+        for row in rows[offset : offset + limit]:
+            data.append({})
+            for column, value in zip(columns, row):
+                if column["type"] == "boolean" and value is not None:
+                    value = value in (1, "t", "true")
+                elif column["type"] == "json" and value is not None:
+                    value = json.loads(value)
+                data[-1][column["name"]] = value
+        return {"query": sql, "count": len(rows), "columns": columns, "data": data}
+
+    def write(self, sql):
+        action = sql.split()[0].upper()
+        if action not in ("INSERT", "UPDATE", "DELETE"):
+            error = f"Use GET for '{action}' queries"
+            raise Refused(400, {"query": sql, "error": error})
+        return {"query": sql, "count": self.run_sql(sql).rowcount}
+
+    def submit(self, changeset):
+        """Changes run in a job, so errors are not part of the reply"""
+        job = str(uuid.uuid4())
+        self.jobs[job] = "SUCCESS"
+        self.db.execute("BEGIN")
+        try:
+            for change in changeset:
+                dataset_id = int(change["entity"][len("dataset_") :])
+                if change["action"] == "INSERT":
+                    for row in change["data"]:
+                        amigo_id = row["amigo_id"] or uuid.uuid4().hex
+                        self.insert(dataset_id, amigo_id, row["new"])
+                elif change["action"] == "TRUNCATE":
+                    self.db.execute(f"DELETE FROM dataset_{dataset_id}")
+                elif change["action"] == "ADD COLUMN":
+                    for column in change["data"]:
+                        self.datasets[dataset_id]["schema"].append(column["new"])
+                        self.db.execute(
+                            f"ALTER TABLE dataset_{dataset_id} "
+                            f"ADD COLUMN \"{column['new']['name']}\""
+                        )
+            self.db.execute("COMMIT")
+        except ValueError as e:
+            self.db.execute("ROLLBACK")
+            self.jobs[job] = "FAILURE"
+            self.failed_changesets.insert(
+                0,
+                {
+                    "id": len(self.failed_changesets) + 1,
+                    "changeset": changeset,
+                    "error": f"\n    DataError:\n    {e}\n    ",
+                },
+            )
+        return {"job": job}
+
+    def process(self, method, path, params, body):
+        for i, (reply_method, reply_path, status, reply) in enumerate(self.replies):
+            if reply_method == method and path.endswith(reply_path):
+                del self.replies[i]
+                return status, reply
+        if params.get("token") != TOKEN:
+            raise Refused(401, {"detail": "Invalid token"})
+        body = json.loads(body) if body else None
+
+        if m := re.fullmatch("/me/jobs/(.+)", path):
+            if not self.jobs_allowed:
+                raise Refused(401, {"error_code": "project_token_limit"})
+            return 200, {"status": self.jobs[m.group(1)]}
+        path = re.sub("^/users/0", "", path)
+        if not path.startswith("/projects/1234/"):
+            raise Refused(404, {"detail": "Not found."})
+        path = path[len("/projects/1234/") :].rstrip("/")
+        if (method, path) == ("GET", "sql"):
+            return 200, self.select(params)
+        if (method, path) == ("POST", "sql"):
+            return 200, self.write(body["query"])
+        if (method, path) == ("POST", "submit_changeset"):
+            return 200, self.submit(json.loads(body["changeset"]))
+        if (method, path) == ("GET", "failed_changesets"):
+            return 200, {"results": self.failed_changesets}
+        if (method, path) == ("POST", "datasets/create"):
+            dataset_id = self.create(body["name"], json.loads(body["schema"]))
+            return 200, {"id": dataset_id, "name": body["name"]}
+        if (method, path) == ("GET", "datasets"):
+            limit = int(params.get("limit", 20))
+            offset = int(params.get("offset", 0))
+            results = [{"id": k, "name": v["name"]} for k, v in self.datasets.items()]
+            return 200, {
+                "count": len(results),
+                "next": self.url if offset + limit < len(results) else None,
+                "results": results[offset : offset + limit],
+            }
+        m = re.fullmatch(r"datasets/(\d+)(/schema|/submit_change)?", path)
+        if m and int(m.group(1)) in self.datasets:
+            dataset_id = int(m.group(1))
+            dataset = self.datasets[dataset_id]
+            if m.group(2) == "/submit_change":
+                return 200, self.submit([json.loads(body["change"])])
+            if m.group(2) == "/schema":
+                return 200, {"schema": dataset["schema"]}
+            if method == "DELETE":
+                del self.datasets[dataset_id]
+                return 204, None
+            return 200, {"id": dataset_id, "name": dataset["name"]}
+        raise Refused(404, {"detail": "Not found."})
+
+
+class FakeAmigoCloudHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def handle_request(self):
+        url = urlparse(self.path)
+        params = {k: v[0] for k, v in parse_qs(url.query).items()}
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        path = url.path[len("/api/v1") :]
+        with self.server.lock:
+            self.server.requests.append((self.command, path, params, body))
+            try:
+                if len(self.path) > 4000:
+                    raise Refused(400, "Request Line is too large")
+                status, reply = self.server.process(self.command, path, params, body)
+            except Refused as e:
+                status, reply = e.args
+            except json.JSONDecodeError:
+                status, reply = 400, {"detail": "JSON parse error"}
+        content_type = "application/json"
+        if isinstance(reply, str):
+            content_type = "text/html" if reply.startswith("<") else "text/plain"
+            reply = reply.encode()
+        else:
+            reply = b"" if reply is None else json.dumps(reply).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+    do_GET = do_POST = do_DELETE = handle_request
+
+
+@pytest.fixture()
+def server():
+    server = FakeAmigoCloud()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    with gdal.config_options(
+        {"AMIGOCLOUD_API_URL": server.url, "AMIGOCLOUD_API_KEY": TOKEN}
+    ):
+        yield server
+    server.shutdown()
+    server.server_close()
+
+
+def open_dataset(*ids, update=False, **kwargs):
+    ids = ",".join(str(i) for i in ids)
+    return gdal.OpenEx(
+        f"AMIGOCLOUD:1234 datasets={ids}",
+        gdal.OF_VECTOR | (gdal.OF_UPDATE if update else 0),
+        **kwargs,
+    )
+
+
+###############################################################################
+# Opening
+
+
+def test_ogr_amigocloud_open(server):
+
+    dataset_id = server.add_dataset("geom:geometry:POINT", "name:string", "n:integer")
+    ds = open_dataset(dataset_id)
+    assert ds.GetDriver().GetDescription() == "AmigoCloud"
+    assert ds.GetLayerCount() == 1
+    lyr = ds.GetLayer(0)
+    assert lyr.GetName() == str(dataset_id)
+    assert lyr.GetFeatureCount() == 0
+    assert lyr.GetGeometryColumn() == "geom"
+    assert lyr.GetSpatialRef().GetAuthorityCode(None) == "4326"
+    lyr_defn = lyr.GetLayerDefn()
+    assert lyr_defn.GetFieldDefn(lyr_defn.GetFieldIndex("name")).GetType() == (
+        ogr.OFTString
+    )
+    assert lyr_defn.GetFieldDefn(lyr_defn.GetFieldIndex("n")).GetType() == (
+        ogr.OFTInteger
+    )
+
+
+def test_ogr_amigocloud_open_errors(server):
+
+    with pytest.raises(Exception, match="Missing project id"):
+        ogr.Open("AMIGOCLOUD:")
+
+    with gdal.config_option("AMIGOCLOUD_API_KEY", None):
+        with pytest.raises(Exception, match="AMIGOCLOUD_API_KEY is not defined"):
+            ogr.Open("AMIGOCLOUD:1234")
+
+    with gdal.config_option("AMIGOCLOUD_API_KEY", "wrong"):
+        with pytest.raises(Exception):
+            ogr.Open("AMIGOCLOUD:1234")
+
+
+###############################################################################
+# Reading
+
+
+def test_ogr_amigocloud_read(server):
+
+    rows = [
+        {"geom": ewkb(f"POINT ({i} {i})"), "n": i, "big": 1 << 40, "x": 0.5, "b": True}
+        for i in range(250)
+    ]
+    dataset_id = server.add_dataset(
+        "geom:geometry:POINT",
+        "n:integer",
+        "big:bigint",
+        "x:float",
+        "b:boolean",
+        rows=rows,
+    )
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    assert lyr.GetFeatureCount() == 250
+    assert sorted(f["n"] for f in lyr) == list(range(250))
+    assert lyr.GetExtent() == (0, 249, 0, 249)
+
+    lyr.SetAttributeFilter("n = 3")
+    assert lyr.GetFeatureCount() == 1
+    f = lyr.GetNextFeature()
+    assert f["n"] == 3
+    assert f["big"] == 1 << 40
+    assert f["x"] == 0.5
+    assert f["b"] == 1
+    assert f.GetGeometryRef().ExportToWkt() == "POINT (3 3)"
+    assert lyr.GetNextFeature() is None
+    assert lyr.GetFeature(f.GetFID())["n"] == 3
+
+    lyr.SetAttributeFilter(None)
+    lyr.SetSpatialFilterRect(9.5, 9.5, 12.5, 12.5)
+    assert lyr.GetFeatureCount() == 3
+    assert sorted(f["n"] for f in lyr) == [10, 11, 12]
+
+
+def test_ogr_amigocloud_execute_sql(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}, {"n": 2}])
+    ds = open_dataset(dataset_id)
+    with ds.ExecuteSQL(f"SELECT sum(n) AS total FROM dataset_{dataset_id}") as lyr:
+        assert lyr.GetNextFeature()["total"] == 3
+
+    with pytest.raises(Exception, match="no such table"):
+        ds.ExecuteSQL("SELECT * FROM missing")
+
+
+###############################################################################
+# Writing
+
+
+def test_ogr_amigocloud_create_layer(server):
+
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(4326)
+    with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        lyr = ds.CreateLayer("new layer", srs, ogr.wkbPoint)
+        lyr.CreateField(ogr.FieldDefn("name", ogr.OFTString))
+        lyr.CreateField(ogr.FieldDefn("n", ogr.OFTInteger))
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["name"] = "first"
+        f["n"] = 1
+        f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (1 2)"))
+        lyr.CreateFeature(f)
+
+    ((dataset_id, dataset),) = server.datasets.items()
+    assert dataset["name"] == "new layer"
+    assert [(c["name"], c["type"]) for c in dataset["schema"]] == [
+        ("wkb_geometry", "geometry"),
+        ("name", "string"),
+        ("n", "integer"),
+        ("amigo_id", "string"),
+    ]
+    (row,) = server.rows(dataset_id)
+    assert row["name"] == "first"
+    assert row["n"] == 1
+    assert row["wkb_geometry"] == ewkb("POINT (1 2)")
+
+
+def test_ogr_amigocloud_delete(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}, {"n": 2}])
+    with open_dataset(dataset_id, update=True) as ds:
+        lyr = ds.GetLayer(0)
+        lyr.SetAttributeFilter("n = 1")
+        f = lyr.GetNextFeature()
+        lyr.DeleteFeature(f.GetFID())
+        assert [row["n"] for row in server.rows(dataset_id)] == [2]
+        ds.DeleteLayer(0)
+    assert not server.datasets
+
+
+def test_ogr_amigocloud_read_only(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    f = lyr.GetNextFeature()
+    with pytest.raises(Exception, match="read-only"):
+        lyr.CreateFeature(f)
+    with pytest.raises(Exception, match="read-only"):
+        lyr.SetFeature(f)
+    with pytest.raises(Exception, match="read-only"):
+        lyr.DeleteFeature(f.GetFID())
+    with pytest.raises(Exception, match="read-only"):
+        lyr.CreateField(ogr.FieldDefn("new"))
+    with pytest.raises(Exception, match="read-only"):
+        ds.CreateLayer("new")
+    with pytest.raises(Exception, match="read-only"):
+        ds.DeleteLayer(0)
