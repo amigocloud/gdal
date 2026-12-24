@@ -17,6 +17,7 @@
 #include "ogr_p.h"
 #include "ogr_pgdump.h"
 #include "ogrlibjsonutils.h"
+#include <algorithm>
 #include <cmath>
 #include <random>
 #include <sstream>
@@ -1170,6 +1171,9 @@ bool OGRAmigoCloudTableLayer::IsDatasetExists()
     url << std::string(poDS->GetAPIURL())
         << "/users/0/projects/" + std::string(poDS->GetProjectId()) +
                "/datasets/" + osDatasetId;
+
+    // A new dataset is not found at first
+    CPLErrorStateBackuper oErrorStateBackuper(CPLQuietErrorHandler);
     json_object *result = poDS->RunGET(url.str().c_str());
     if (result != nullptr)
     {
@@ -1186,9 +1190,6 @@ bool OGRAmigoCloudTableLayer::IsDatasetExists()
         json_object_put(result);
     }
 
-    // Sleep 3 sec
-    CPLSleep(3);
-
     return false;
 }
 
@@ -1200,7 +1201,13 @@ OGRErr OGRAmigoCloudTableLayer::RunDeferredCreationIfNecessary()
 {
     if (!bDeferredCreation)
         return OGRERR_NONE;
-    bDeferredCreation = FALSE;
+    if (bCreationFailed)
+    {
+        CPLError(CE_Failure, CPLE_AppDefined, "Dataset %s could not be created",
+                 osName.c_str());
+        return OGRERR_FAILURE;
+    }
+    bCreationFailed = true;  // until the end of this function
     std::stringstream json;
     json << "{ \"name\":\"" << osDatasetId << "\",";
     json << "\"schema\": \"[";
@@ -1282,12 +1289,27 @@ OGRErr OGRAmigoCloudTableLayer::RunDeferredCreationIfNecessary()
                 osTableName =
                     CPLString("dataset_") + json_object_to_json_string(poId);
                 osDatasetId = json_object_to_json_string(poId);
-                int retry = 10;
-                while (!IsDatasetExists() && retry >= 0)
-                {
-                    retry--;
-                }
                 json_object_put(result);
+
+                const double dfTimeout = poDS->GetJobTimeout();
+                double dfWaited = 0;
+                double dfDelay = 0.25;
+                while (!IsDatasetExists())
+                {
+                    if (dfWaited >= dfTimeout)
+                    {
+                        CPLError(CE_Failure, CPLE_AppDefined,
+                                 "Dataset %s is still not available after %.0f "
+                                 "seconds",
+                                 osDatasetId.c_str(), dfTimeout);
+                        return OGRERR_FAILURE;
+                    }
+                    CPLSleep(dfDelay);
+                    dfWaited += dfDelay;
+                    dfDelay = std::min(2 * dfDelay, 5.0);
+                }
+                bDeferredCreation = FALSE;
+                bCreationFailed = false;
                 return OGRERR_NONE;
             }
         }

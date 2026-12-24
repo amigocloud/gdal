@@ -1050,3 +1050,34 @@ def test_ogr_amigocloud_insert_job_timeout(server, jobs_allowed):
         Exception, match="did not finish"
     ):
         lyr.SyncToDisk()
+
+
+def test_ogr_amigocloud_failed_creation(server):
+
+    # The layer name is the ID of a dataset that must not be changed
+    dataset_id = server.add_dataset("n:integer")
+    server.reply_once("POST", "/datasets/create", 400, {"schema": ["invalid"]})
+    with gdaltest.disable_exceptions(), gdal.quiet_errors():
+        ds = gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE)
+        lyr = ds.CreateLayer(str(dataset_id), geom_type=ogr.wkbNone)
+        lyr.CreateField(ogr.FieldDefn("n", ogr.OFTInteger))
+        f = ogr.Feature(lyr.GetLayerDefn())
+        for _ in range(3):
+            f.SetFID(-1)
+            f["n"] = 1
+            assert lyr.CreateFeature(f) == ogr.OGRERR_FAILURE
+        assert lyr.GetNextFeature() is None
+        assert ds.Close() == gdal.CE_Failure
+    assert len(server.sent("POST")) == 1
+    assert not server.rows(dataset_id)
+
+
+def test_ogr_amigocloud_creation_timeout(server):
+
+    server.reply_once("POST", "/datasets/create", 200, {"id": 9999, "name": "new"})
+    with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
+        lyr = ds.CreateLayer("new", geom_type=ogr.wkbNone)
+        with gdal.config_option("AMIGOCLOUD_JOB_TIMEOUT", "0.5"):
+            with pytest.raises(Exception, match="still not available"):
+                lyr.CreateFeature(ogr.Feature(lyr.GetLayerDefn()))
+        ds.DeleteLayer(0)

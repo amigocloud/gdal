@@ -653,6 +653,15 @@ OGRAmigoCloudDataSource::JobStatus OGRAmigoCloudDataSource::GetInsertStatus(
 }
 
 /************************************************************************/
+/*                           GetJobTimeout()                            */
+/************************************************************************/
+
+double OGRAmigoCloudDataSource::GetJobTimeout()
+{
+    return CPLAtof(CPLGetConfigOption("AMIGOCLOUD_JOB_TIMEOUT", "300"));
+}
+
+/************************************************************************/
 /*                           WaitForInsert()                            */
 /************************************************************************/
 
@@ -660,8 +669,7 @@ bool OGRAmigoCloudDataSource::WaitForInsert(const char *pszJobId,
                                             const CPLString &osTableName,
                                             const std::string &osAmigoId)
 {
-    const double dfTimeout =
-        CPLAtof(CPLGetConfigOption("AMIGOCLOUD_JOB_TIMEOUT", "300"));
+    const double dfTimeout = GetJobTimeout();
     double dfWaited = 0;
     double dfDelay = 0.25;
     while (true)

@@ -135,7 +135,7 @@ The following configuration options are available:
       :default: 300
       :since: 3.14
 
-      How long to wait for the server to insert features.
+      How long to wait for the server to create a dataset or insert features.
 
 -  .. config:: AMIGOCLOUD_PAGE_SIZE
       :choices: <integer>

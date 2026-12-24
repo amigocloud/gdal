@@ -138,6 +138,7 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     GIntBig nNextFID;
 
     int bDeferredCreation;
+    bool bCreationFailed = false;
     int nMaxChunkSize;
 
     void BuildWhere();
@@ -344,6 +345,7 @@ class OGRAmigoCloudDataSource final : public GDALDataset
                                  bool bRunDeferredActions = false);
 
     bool ListDatasets();
+    static double GetJobTimeout();
     bool WaitForInsert(const char *pszJobId, const CPLString &osTableName,
                        const std::string &osAmigoId);
     bool TruncateDataset(const CPLString &tableName);
