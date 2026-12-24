@@ -27,6 +27,12 @@
 json_object *OGRAMIGOCLOUDGetSingleRow(json_object *poObj);
 CPLString OGRAMIGOCLOUDEscapeIdentifier(const char *pszStr);
 std::string OGRAMIGOCLOUDJsonEncode(const std::string &value);
+bool OGRAMIGOCLOUDIsValidAmigoId(const std::string &osAmigoId);
+
+// The FID is made of the first hexadecimal digits of amigo_id. 15 of them are
+// 60 bits, so that the FID is always positive.
+constexpr int AMIGOCLOUD_FID_DIGITS = 15;
+constexpr int AMIGOCLOUD_AMIGO_ID_DIGITS = 32;
 
 /************************************************************************/
 /*                      OGRAmigoCloudGeomFieldDefn                      */
@@ -43,30 +49,6 @@ class OGRAmigoCloudGeomFieldDefn final : public OGRGeomFieldDefn
     }
 
     ~OGRAmigoCloudGeomFieldDefn() override;
-};
-
-class OGRAmigoCloudFID
-{
-  public:
-    GIntBig iIndex;
-    GIntBig iFID;
-    std::string osAmigoId;
-
-    OGRAmigoCloudFID(const std::string &amigo_id, GIntBig index)
-        : iIndex(index),
-          iFID(std::abs((long)CPLHashSetHashStr(amigo_id.c_str()))),
-          osAmigoId(amigo_id)
-    {
-    }
-
-    OGRAmigoCloudFID()
-    {
-        iIndex = 0;
-        iFID = 0;
-    }
-
-    OGRAmigoCloudFID(const OGRAmigoCloudFID &fid) = default;
-    OGRAmigoCloudFID &operator=(const OGRAmigoCloudFID &fid) = default;
 };
 
 /************************************************************************/
@@ -90,7 +72,10 @@ class OGRAmigoCloudLayer CPL_NON_FINAL : public OGRLayer
     json_object *poCachedObj;
     int nPageSize;
 
-    std::map<GIntBig, OGRAmigoCloudFID> mFIDs;
+    // amigo_id of the rows seen so far. Empty if several rows have this FID.
+    std::map<GIntBig, std::string> mFIDs;
+
+    GIntBig RegisterAmigoId(const std::string &osAmigoId);
 
     virtual OGRFeature *GetNextRawFeature();
     OGRFeature *BuildFeature(json_object *poRowObj);
@@ -141,7 +126,10 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     bool bCreationFailed = false;
     int nMaxChunkSize;
 
+    std::string osLastAmigoId;  // of the last row read
+
     void BuildWhere();
+    std::string GetAmigoId(GIntBig nFID);
     OGRErr RunUpdateOrDelete(const char *pszSQL);
 
     CPLString GetSRS_SQL(const char *pszGeomCol) override;
@@ -166,6 +154,7 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
     }
 
     OGRFeatureDefn *GetLayerDefnInternal(json_object *poObjIn) override;
+    void ResetReading() override;
     json_object *FetchNewFeatures(GIntBig iNext) override;
 
     GIntBig GetFeatureCount(int bForce = TRUE) override;

@@ -73,6 +73,36 @@ const OGRFeatureDefn *OGRAmigoCloudLayer::GetLayerDefn() const
 }
 
 /************************************************************************/
+/*                    OGRAMIGOCLOUDIsValidAmigoId()                     */
+/************************************************************************/
+
+bool OGRAMIGOCLOUDIsValidAmigoId(const std::string &osAmigoId)
+{
+    return osAmigoId.size() == AMIGOCLOUD_AMIGO_ID_DIGITS &&
+           osAmigoId.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+/************************************************************************/
+/*                          RegisterAmigoId()                           */
+/*                                                                      */
+/*      Remember an amigo_id, and return its FID.                       */
+/************************************************************************/
+
+GIntBig OGRAmigoCloudLayer::RegisterAmigoId(const std::string &osAmigoId)
+{
+    GIntBig nFID = iNext;
+    if (OGRAMIGOCLOUDIsValidAmigoId(osAmigoId))
+    {
+        nFID = static_cast<GIntBig>(std::strtoull(
+            osAmigoId.substr(0, AMIGOCLOUD_FID_DIGITS).c_str(), nullptr, 16));
+    }
+    const auto oIter = mFIDs.insert({nFID, osAmigoId}).first;
+    if (oIter->second != osAmigoId)
+        oIter->second.clear();
+    return nFID;
+}
+
+/************************************************************************/
 /*                            BuildFeature()                            */
 /************************************************************************/
 
@@ -93,10 +123,8 @@ OGRFeature *OGRAmigoCloudLayer::BuildFeature(json_object *poRowObj)
             if (poVal != nullptr &&
                 json_object_get_type(poVal) == json_type_string)
             {
-                std::string amigo_id = json_object_get_string(poVal);
-                OGRAmigoCloudFID aFID(amigo_id, iNext);
-                mFIDs[aFID.iFID] = aFID;
-                poFeature->SetFID(aFID.iFID);
+                poFeature->SetFID(
+                    RegisterAmigoId(json_object_get_string(poVal)));
             }
         }
 

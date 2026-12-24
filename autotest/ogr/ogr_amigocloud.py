@@ -698,7 +698,7 @@ def test_ogr_amigocloud_sql_method(server):
     )
     ds = open_dataset(dataset_id, update=True)
     lyr = ds.GetLayer(0)
-    assert [f["updated_at"] for f in lyr] == ["insert", "delete"]
+    assert sorted(f["updated_at"] for f in lyr) == ["delete", "insert"]
     lyr.SetAttributeFilter("updated_at = 'delete'")
     assert lyr.GetFeatureCount() == 1
     assert not server.sent("POST")
@@ -1097,7 +1097,7 @@ def test_ogr_amigocloud_read_created_layer(server):
         lyr.CreateFeature(f)
     assert lyr.GetFeatureCount() == 3
     assert lyr.GetExtent() == (0, 2, 0, 2)
-    assert [f["n"] for f in lyr] == [0, 1, 2]
+    assert sorted(f["n"] for f in lyr) == [0, 1, 2]
     assert lyr.GetFeature(f.GetFID())["n"] == 2
     lyr.SetAttributeFilter("n = 1")
     assert [f.GetGeometryRef().ExportToWkt() for f in lyr] == ["POINT (1 1)"]
@@ -1214,3 +1214,63 @@ def test_ogr_amigocloud_create_layer_without_srs(server):
     with gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE) as ds:
         with gdaltest.error_raised(gdal.CE_Warning, match="no coordinate system"):
             ds.CreateLayer("new", geom_type=ogr.wkbPoint)
+
+
+def test_ogr_amigocloud_fid(server):
+
+    rows = [{"n": i} for i in range(250)]
+    dataset_id = server.add_dataset("n:integer", rows=rows)
+    expected = {
+        int(row["amigo_id"][:15], 16): row["n"] for row in server.rows(dataset_id)
+    }
+    with open_dataset(dataset_id) as ds:
+        assert {f.GetFID(): f["n"] for f in ds.GetLayer(0)} == expected
+
+    # Without reading the layer first
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    fids = list(expected)
+    server.requests.clear()
+    assert [lyr.GetFeature(fid)["n"] for fid in fids[-3:]] == [247, 248, 249]
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f.SetFID(fids[200])
+    f["n"] = 1000
+    assert lyr.SetFeature(f) == ogr.OGRERR_NONE
+    assert lyr.DeleteFeature(fids[201]) == ogr.OGRERR_NONE
+    rows = {row["amigo_id"]: row["n"] for row in server.rows(dataset_id)}
+    assert len(rows) == 249
+    assert 1000 in rows.values() and 201 not in rows.values()
+
+    # A FID that does not exist must not read the whole dataset
+    server.requests.clear()
+    for fid in (0, 12345, 1 << 60, -5):
+        assert lyr.GetFeature(fid) is None
+    assert len(server.requests) <= 4
+    with gdaltest.disable_exceptions(), gdal.quiet_errors():
+        f.SetFID(12345)
+        assert lyr.SetFeature(f) == ogr.OGRERR_NON_EXISTING_FEATURE
+        assert lyr.DeleteFeature(12345) == ogr.OGRERR_NON_EXISTING_FEATURE
+
+
+def test_ogr_amigocloud_ambiguous_fid(server):
+
+    dataset_id = server.add_dataset("n:integer")
+    for i in range(3):
+        server.insert(dataset_id, f"{i:032x}", {"n": i})
+    with open_dataset(dataset_id) as ds:
+        assert sorted(f["n"] for f in ds.GetLayer(0)) == [0, 1, 2]
+    ds = open_dataset(dataset_id, update=True)
+    with pytest.raises(Exception, match="Several rows"):
+        ds.GetLayer(0).DeleteFeature(0)
+    assert len(server.rows(dataset_id)) == 3
+
+
+def test_ogr_amigocloud_delete_while_reading(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": i} for i in range(250)])
+    with gdal.config_option("AMIGOCLOUD_PAGE_SIZE", "100"):
+        ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    for f in lyr:
+        lyr.DeleteFeature(f.GetFID())
+    assert server.rows(dataset_id) == []

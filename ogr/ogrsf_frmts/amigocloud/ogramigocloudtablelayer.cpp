@@ -167,12 +167,6 @@ static std::string GenerateAmigoId()
                       anValues[2] & 0xffff, anValues[3]);
 }
 
-static bool IsValidAmigoId(const std::string &osAmigoId)
-{
-    return osAmigoId.size() == 32 &&
-           osAmigoId.find_first_not_of("0123456789abcdef") == std::string::npos;
-}
-
 /************************************************************************/
 /*                      OGRAmigoCloudTableLayer()                       */
 /************************************************************************/
@@ -226,50 +220,6 @@ OGRAmigoCloudTableLayer::GetLayerDefnInternal(CPL_UNUSED json_object *poObjIn)
                      OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str());
     EstablishLayerDefn(osTableName, nullptr);
 
-    if (!osFIDColName.empty())
-    {
-        CPLString sql;
-        sql.Printf("SELECT %s FROM %s",
-                   OGRAMIGOCLOUDEscapeIdentifier(osFIDColName).c_str(),
-                   OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str());
-        json_object *poObj = poDS->RunSQL(sql);
-        if (poObj != nullptr && json_object_get_type(poObj) == json_type_object)
-        {
-            json_object *poRows = CPL_json_object_object_get(poObj, "data");
-
-            if (poRows != nullptr &&
-                json_object_get_type(poRows) == json_type_array)
-            {
-                mFIDs.clear();
-                const auto nLength = json_object_array_length(poRows);
-                for (auto i = decltype(nLength){0}; i < nLength; i++)
-                {
-                    json_object *obj = json_object_array_get_idx(poRows, i);
-
-                    json_object_iter it;
-                    it.key = nullptr;
-                    it.val = nullptr;
-                    it.entry = nullptr;
-                    json_object_object_foreachC(obj, it)
-                    {
-                        const char *pszColName = it.key;
-                        if (it.val != nullptr)
-                        {
-                            if (EQUAL(pszColName, osFIDColName.c_str()))
-                            {
-                                std::string amigo_id =
-                                    json_object_get_string(it.val);
-                                OGRAmigoCloudFID aFID(amigo_id, iNext);
-                                mFIDs[aFID.iFID] = aFID;
-                            }
-                        }
-                    }
-                }
-            }
-            json_object_put(poObj);
-        }
-    }
-
     osSELECTWithoutWHERE = osBaseSQL;
 
     return poFeatureDefn;
@@ -279,27 +229,112 @@ OGRAmigoCloudTableLayer::GetLayerDefnInternal(CPL_UNUSED json_object *poObjIn)
 /*                          FetchNewFeatures()                          */
 /************************************************************************/
 
-json_object *OGRAmigoCloudTableLayer::FetchNewFeatures(GIntBig iNextIn)
+json_object *OGRAmigoCloudTableLayer::FetchNewFeatures(GIntBig)
 {
-    if (!osFIDColName.empty())
+    // Start after the last row read, rather than using an offset: rows would
+    // be skipped if some are deleted while reading.
+    const CPLString osKey(OGRAMIGOCLOUDEscapeIdentifier(osFIDColName));
+    CPLString osSQL(osSELECTWithoutWHERE);
+    const char *pszSeparator = " WHERE ";
+    if (!osWHERE.empty())
     {
-        CPLString osSQL;
-
-        if (!osWHERE.empty())
-        {
-            osSQL.Printf("%s WHERE %s ", osSELECTWithoutWHERE.c_str(),
-                         (!osWHERE.empty()) ? CPLSPrintf("%s", osWHERE.c_str())
-                                            : "");
-        }
-        else
-        {
-            osSQL.Printf("%s", osSELECTWithoutWHERE.c_str());
-        }
-
-        return poDS->RunSQL(osSQL, nPageSize, iNextIn);
+        osSQL += pszSeparator + osWHERE;
+        pszSeparator = " AND ";
     }
-    else
-        return OGRAmigoCloudLayer::FetchNewFeatures(iNextIn);
+    if (!osLastAmigoId.empty())
+    {
+        osSQL += pszSeparator + osKey + " > '" +
+                 OGRAMIGOCLOUDEscapeLiteral(osLastAmigoId.c_str()) + "'";
+    }
+    osSQL += " ORDER BY " + osKey;
+
+    json_object *poObj = poDS->RunSQL(osSQL, nPageSize);
+    json_object *poRows =
+        poObj ? CPL_json_object_object_get(poObj, "data") : nullptr;
+    if (poRows != nullptr && json_object_get_type(poRows) == json_type_array &&
+        json_object_array_length(poRows) > 0)
+    {
+        const char *pszLast = json_object_get_string(CPL_json_object_object_get(
+            json_object_array_get_idx(poRows,
+                                      json_object_array_length(poRows) - 1),
+            osFIDColName));
+        if (pszLast == nullptr)
+        {
+            // Would read the same rows forever
+            CPLError(CE_Failure, CPLE_AppDefined,
+                     "Row without %s in dataset %s", osFIDColName.c_str(),
+                     osDatasetId.c_str());
+            json_object_put(poObj);
+            return nullptr;
+        }
+        osLastAmigoId = pszLast;
+    }
+    return poObj;
+}
+
+/************************************************************************/
+/*                            ResetReading()                            */
+/************************************************************************/
+
+void OGRAmigoCloudTableLayer::ResetReading()
+{
+    osLastAmigoId.clear();
+    OGRAmigoCloudLayer::ResetReading();
+}
+
+/************************************************************************/
+/*                             GetAmigoId()                             */
+/*                                                                      */
+/*      Return the amigo_id of a FID, or an empty string if there is    */
+/*      no such row.                                                    */
+/************************************************************************/
+
+std::string OGRAmigoCloudTableLayer::GetAmigoId(GIntBig nFID)
+{
+    auto oIter = mFIDs.find(nFID);
+    if (oIter == mFIDs.end() && nFID >= 0 &&
+        nFID < (static_cast<GIntBig>(1) << (4 * AMIGOCLOUD_FID_DIGITS)))
+    {
+        const std::string osPrefix =
+            CPLSPrintf("%0*llx", AMIGOCLOUD_FID_DIGITS,
+                       static_cast<unsigned long long>(nFID));
+        constexpr int nOthers =
+            AMIGOCLOUD_AMIGO_ID_DIGITS - AMIGOCLOUD_FID_DIGITS;
+        const CPLString osKey(OGRAMIGOCLOUDEscapeIdentifier(osFIDColName));
+        json_object *poObj = poDS->RunSQL(
+            ("SELECT " + osKey + " FROM " +
+             OGRAMIGOCLOUDEscapeIdentifier(osTableName) + " WHERE " + osKey +
+             " >= '" + osPrefix + std::string(nOthers, '0') + "' AND " + osKey +
+             " <= '" + osPrefix + std::string(nOthers, 'f') + "'")
+                .c_str(),
+            2);
+        json_object *poRows =
+            poObj ? CPL_json_object_object_get(poObj, "data") : nullptr;
+        if (poRows != nullptr &&
+            json_object_get_type(poRows) == json_type_array)
+        {
+            const auto nRows = json_object_array_length(poRows);
+            for (auto i = decltype(nRows){0}; i < nRows; ++i)
+            {
+                const char *pszAmigoId =
+                    json_object_get_string(CPL_json_object_object_get(
+                        json_object_array_get_idx(poRows, i), osFIDColName));
+                if (pszAmigoId != nullptr)
+                    RegisterAmigoId(pszAmigoId);
+            }
+        }
+        json_object_put(poObj);
+        oIter = mFIDs.find(nFID);
+    }
+    if (oIter == mFIDs.end())
+        return std::string();
+    if (oIter->second.empty())
+    {
+        CPLError(CE_Failure, CPLE_AppDefined,
+                 "Several rows of dataset %s have the FID " CPL_FRMT_GIB,
+                 osDatasetId.c_str(), nFID);
+    }
+    return oIter->second;
 }
 
 /************************************************************************/
@@ -622,7 +657,7 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
     {
         amigo_id_value = GenerateAmigoId();
     }
-    else if (!IsValidAmigoId(amigo_id_value))
+    else if (!OGRAMIGOCLOUDIsValidAmigoId(amigo_id_value))
     {
         CPLError(CE_Failure, CPLE_AppDefined,
                  "Invalid amigo_id '%s'. 32 lowercase hexadecimal characters "
@@ -636,9 +671,7 @@ OGRErr OGRAmigoCloudTableLayer::ICreateFeature(OGRFeature *poFeature)
         osFirstDeferredAmigoId = amigo_id_value;
     vsDeferredInsertChangesets.push_back(record.str());
 
-    const OGRAmigoCloudFID aFID(amigo_id_value, iNext);
-    mFIDs[aFID.iFID] = aFID;
-    poFeature->SetFID(aFID.iFID);
+    poFeature->SetFID(RegisterAmigoId(amigo_id_value));
 
     return OGRERR_NONE;
 }
@@ -673,8 +706,6 @@ OGRErr OGRAmigoCloudTableLayer::RunUpdateOrDelete(const char *pszSQL)
 OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
 
 {
-    OGRErr eRet = OGRERR_FAILURE;
-
     if (SyncToDisk() != OGRERR_NONE)
         return OGRERR_FAILURE;
 
@@ -694,105 +725,102 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
         return OGRERR_FAILURE;
     }
 
-    const auto it = mFIDs.find(poFeature->GetFID());
-    if (it != mFIDs.end())
+    const std::string osAmigoId = GetAmigoId(poFeature->GetFID());
+    if (osAmigoId.empty())
+        return OGRERR_NON_EXISTING_FEATURE;
+
+    CPLString osSQL;
+    osSQL.Printf("UPDATE %s SET ",
+                 OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str());
+    bool bMustComma = false;
+    for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
     {
-        const OGRAmigoCloudFID &aFID = it->second;
+        // amigo_id identifies the row and cannot be changed
+        if (!poFeature->IsFieldSet(i) ||
+            osFIDColName == poFeatureDefn->GetFieldDefn(i)->GetNameRef())
+            continue;
 
-        CPLString osSQL;
-        osSQL.Printf("UPDATE %s SET ",
-                     OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str());
-        bool bMustComma = false;
-        for (int i = 0; i < poFeatureDefn->GetFieldCount(); i++)
+        if (bMustComma)
+            osSQL += ", ";
+        else
+            bMustComma = true;
+
+        osSQL += OGRAMIGOCLOUDEscapeIdentifier(
+            poFeatureDefn->GetFieldDefn(i)->GetNameRef());
+        osSQL += " = ";
+
+        if (poFeature->IsFieldNull(i))
         {
-            // amigo_id identifies the row and cannot be changed
-            if (!poFeature->IsFieldSet(i) ||
-                osFIDColName == poFeatureDefn->GetFieldDefn(i)->GetNameRef())
-                continue;
-
-            if (bMustComma)
-                osSQL += ", ";
-            else
-                bMustComma = true;
-
-            osSQL += OGRAMIGOCLOUDEscapeIdentifier(
-                poFeatureDefn->GetFieldDefn(i)->GetNameRef());
-            osSQL += " = ";
-
-            if (poFeature->IsFieldNull(i))
-            {
-                osSQL += "NULL";
-            }
-            else
-            {
-                OGRFieldType eType = poFeatureDefn->GetFieldDefn(i)->GetType();
-                if (eType == OFTString || eType == OFTDateTime ||
-                    eType == OFTDate || eType == OFTTime)
-                {
-                    osSQL += "'";
-                    osSQL += OGRAMIGOCLOUDEscapeLiteral(
-                        GetFieldAsText(poFeature, i).c_str());
-                    osSQL += "'";
-                }
-                else if ((eType == OFTInteger || eType == OFTInteger64) &&
-                         poFeatureDefn->GetFieldDefn(i)->GetSubType() ==
-                             OFSTBoolean)
-                {
-                    osSQL += poFeature->GetFieldAsInteger(i) ? "'t'" : "'f'";
-                }
-                else if (eType == OFTReal)
-                {
-                    const double dfValue = poFeature->GetFieldAsDouble(i);
-                    const char *pszQuote = std::isfinite(dfValue) ? "" : "'";
-                    osSQL += pszQuote + FormatReal(dfValue) + pszQuote;
-                }
-                else
-                    osSQL += poFeature->GetFieldAsString(i);
-            }
+            osSQL += "NULL";
         }
-
-        for (int i = 0; i < poFeatureDefn->GetGeomFieldCount(); i++)
+        else
         {
-            if (bMustComma)
-                osSQL += ", ";
-            else
-                bMustComma = true;
-
-            osSQL += OGRAMIGOCLOUDEscapeIdentifier(
-                poFeatureDefn->GetGeomFieldDefn(i)->GetNameRef());
-            osSQL += " = ";
-
-            OGRGeometry *poGeom = poFeature->GetGeomFieldRef(i);
-            if (poGeom == nullptr)
+            OGRFieldType eType = poFeatureDefn->GetFieldDefn(i)->GetType();
+            if (eType == OFTString || eType == OFTDateTime ||
+                eType == OFTDate || eType == OFTTime)
             {
-                osSQL += "NULL";
+                osSQL += "'";
+                osSQL += OGRAMIGOCLOUDEscapeLiteral(
+                    GetFieldAsText(poFeature, i).c_str());
+                osSQL += "'";
+            }
+            else if ((eType == OFTInteger || eType == OFTInteger64) &&
+                     poFeatureDefn->GetFieldDefn(i)->GetSubType() ==
+                         OFSTBoolean)
+            {
+                osSQL += poFeature->GetFieldAsInteger(i) ? "'t'" : "'f'";
+            }
+            else if (eType == OFTReal)
+            {
+                const double dfValue = poFeature->GetFieldAsDouble(i);
+                const char *pszQuote = std::isfinite(dfValue) ? "" : "'";
+                osSQL += pszQuote + FormatReal(dfValue) + pszQuote;
             }
             else
-            {
-                OGRAmigoCloudGeomFieldDefn *poGeomFieldDefn =
-                    cpl::down_cast<OGRAmigoCloudGeomFieldDefn *>(
-                        poFeatureDefn->GetGeomFieldDefn(i));
-                int nSRID = poGeomFieldDefn->nSRID;
-                if (nSRID == 0)
-                    nSRID = 4326;
-                char *pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 2);
-                osSQL += "'";
-                osSQL += pszEWKB;
-                osSQL += "'";
-                CPLFree(pszEWKB);
-            }
+                osSQL += poFeature->GetFieldAsString(i);
         }
-
-        if (!bMustComma)  // nothing to do
-            return OGRERR_NONE;
-
-        osSQL += CPLSPrintf(" WHERE %s = '%s'",
-                            OGRAMIGOCLOUDEscapeIdentifier(osFIDColName).c_str(),
-                            aFID.osAmigoId.c_str());
-
-        eRet = RunUpdateOrDelete(osSQL);
     }
-    return eRet;
+
+    for (int i = 0; i < poFeatureDefn->GetGeomFieldCount(); i++)
+    {
+        if (bMustComma)
+            osSQL += ", ";
+        else
+            bMustComma = true;
+
+        osSQL += OGRAMIGOCLOUDEscapeIdentifier(
+            poFeatureDefn->GetGeomFieldDefn(i)->GetNameRef());
+        osSQL += " = ";
+
+        OGRGeometry *poGeom = poFeature->GetGeomFieldRef(i);
+        if (poGeom == nullptr)
+        {
+            osSQL += "NULL";
+        }
+        else
+        {
+            OGRAmigoCloudGeomFieldDefn *poGeomFieldDefn =
+                cpl::down_cast<OGRAmigoCloudGeomFieldDefn *>(
+                    poFeatureDefn->GetGeomFieldDefn(i));
+            int nSRID = poGeomFieldDefn->nSRID;
+            if (nSRID == 0)
+                nSRID = 4326;
+            char *pszEWKB = OGRGeometryToHexEWKB(poGeom, nSRID, 2, 2);
+            osSQL += "'";
+            osSQL += pszEWKB;
+            osSQL += "'";
+            CPLFree(pszEWKB);
+        }
+    }
+
+    if (!bMustComma)  // nothing to do
+        return OGRERR_NONE;
+
+    osSQL += CPLSPrintf(" WHERE %s = '%s'",
+                        OGRAMIGOCLOUDEscapeIdentifier(osFIDColName).c_str(),
+                        OGRAMIGOCLOUDEscapeLiteral(osAmigoId.c_str()).c_str());
+
+    return RunUpdateOrDelete(osSQL);
 }
 
 /************************************************************************/
@@ -802,8 +830,6 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
 OGRErr OGRAmigoCloudTableLayer::DeleteFeature(GIntBig nFID)
 
 {
-    OGRErr eRet = OGRERR_FAILURE;
-
     if (SyncToDisk() != OGRERR_NONE)
         return OGRERR_FAILURE;
 
@@ -819,20 +845,17 @@ OGRErr OGRAmigoCloudTableLayer::DeleteFeature(GIntBig nFID)
     if (osFIDColName.empty())
         return OGRERR_FAILURE;
 
-    const auto it = mFIDs.find(nFID);
-    if (it != mFIDs.end())
-    {
-        const OGRAmigoCloudFID &aFID = it->second;
+    const std::string osAmigoId = GetAmigoId(nFID);
+    if (osAmigoId.empty())
+        return OGRERR_NON_EXISTING_FEATURE;
 
-        CPLString osSQL;
-        osSQL.Printf("DELETE FROM %s WHERE %s = '%s'",
-                     OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str(),
-                     OGRAMIGOCLOUDEscapeIdentifier(osFIDColName).c_str(),
-                     aFID.osAmigoId.c_str());
+    CPLString osSQL;
+    osSQL.Printf("DELETE FROM %s WHERE %s = '%s'",
+                 OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str(),
+                 OGRAMIGOCLOUDEscapeIdentifier(osFIDColName).c_str(),
+                 OGRAMIGOCLOUDEscapeLiteral(osAmigoId.c_str()).c_str());
 
-        eRet = RunUpdateOrDelete(osSQL);
-    }
-    return eRet;
+    return RunUpdateOrDelete(osSQL);
 }
 
 /************************************************************************/
@@ -922,35 +945,20 @@ OGRFeature *OGRAmigoCloudTableLayer::GetFeature(GIntBig nFeatureId)
 
     GetLayerDefn();
 
-    if (osFIDColName.empty())
-        return OGRAmigoCloudLayer::GetFeature(nFeatureId);
+    const std::string osAmigoId = GetAmigoId(nFeatureId);
+    if (osAmigoId.empty())
+        return nullptr;
 
-    const auto it = mFIDs.find(nFeatureId);
-    if (it != mFIDs.end())
-    {
-        const OGRAmigoCloudFID &aFID = it->second;
-
-        CPLString osSQL = osSELECTWithoutWHERE;
-        osSQL += " WHERE ";
-        osSQL += OGRAMIGOCLOUDEscapeIdentifier(osFIDColName).c_str();
-        osSQL += " = ";
-        osSQL += CPLSPrintf("'%s'", aFID.osAmigoId.c_str());
-
-        json_object *poObj = poDS->RunSQL(osSQL);
-        json_object *poRowObj = OGRAMIGOCLOUDGetSingleRow(poObj);
-        if (poRowObj == nullptr)
-        {
-            if (poObj != nullptr)
-                json_object_put(poObj);
-            return OGRAmigoCloudLayer::GetFeature(nFeatureId);
-        }
-
-        OGRFeature *poFeature = BuildFeature(poRowObj);
-        json_object_put(poObj);
-
-        return poFeature;
-    }
-    return nullptr;
+    json_object *poObj =
+        poDS->RunSQL((osSELECTWithoutWHERE + " WHERE " +
+                      OGRAMIGOCLOUDEscapeIdentifier(osFIDColName) + " = '" +
+                      OGRAMIGOCLOUDEscapeLiteral(osAmigoId.c_str()) + "'")
+                         .c_str());
+    json_object *poRowObj = OGRAMIGOCLOUDGetSingleRow(poObj);
+    OGRFeature *poFeature =
+        poRowObj != nullptr ? BuildFeature(poRowObj) : nullptr;
+    json_object_put(poObj);
+    return poFeature;
 }
 
 /************************************************************************/

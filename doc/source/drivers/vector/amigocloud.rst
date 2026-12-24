@@ -96,9 +96,9 @@ concepts is the following :
 - :cpp:func:`GDALDataset::CreateLayer` <==> ``CREATE TABLE`` operation
 - :cpp:func:`GDALDataset::DeleteLayer` <==> ``DROP TABLE`` operation
 
-When inserting a new feature with CreateFeature(), and if the command is
-successful, OGR will fetch the returned amigo_id (GUID) and use hash
-value of it as the OGR FID.
+The OGR FID is made of the first 15 hexadecimal digits of ``amigo_id``, the
+identifier of a row. For new features, the driver generates a random
+``amigo_id``, unless this field is set.
 
 The above operations are by default issued to the server synchronously
 with the OGR API call. This however can cause performance penalties when
