@@ -613,3 +613,18 @@ def test_ogr_amigocloud_update_does_not_set_amigo_id(server):
     sql = json.loads(request[3])["query"]
     assert "n" in sql
     assert "amigo_id" not in sql[: sql.index("WHERE")]
+
+
+def test_ogr_amigocloud_update_return_code(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    f = lyr.GetNextFeature()
+    f["n"] = 2
+    assert lyr.SetFeature(f) == ogr.OGRERR_NONE
+    assert server.rows(dataset_id)[0]["n"] == 2
+
+    server.db.execute(f"DELETE FROM dataset_{dataset_id}")
+    with pytest.raises(Exception, match="Non existing feature"):
+        lyr.SetFeature(f)

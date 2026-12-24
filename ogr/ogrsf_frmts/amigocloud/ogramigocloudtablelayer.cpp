@@ -649,13 +649,11 @@ OGRErr OGRAmigoCloudTableLayer::ISetFeature(OGRFeature *poFeature)
 
         if (poObj != nullptr)
         {
-            json_object *poTotalRows =
-                CPL_json_object_object_get(poObj, "total_rows");
-            if (poTotalRows != nullptr &&
-                json_object_get_type(poTotalRows) == json_type_int)
+            json_object *poCount = CPL_json_object_object_get(poObj, "count");
+            if (poCount != nullptr &&
+                json_object_get_type(poCount) == json_type_int)
             {
-                int nTotalRows = json_object_get_int(poTotalRows);
-                if (nTotalRows > 0)
+                if (json_object_get_int64(poCount) > 0)
                 {
                     eRet = OGRERR_NONE;
                 }
