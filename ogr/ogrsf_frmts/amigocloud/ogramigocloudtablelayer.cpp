@@ -1113,9 +1113,6 @@ void OGRAmigoCloudTableLayer::SetDeferredCreation(OGRwkbGeometryType eGType,
         }
         poFeatureDefn->AddGeomFieldDefn(std::move(poFieldDefn));
     }
-
-    osBaseSQL.Printf("SELECT * FROM %s",
-                     OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str());
 }
 
 CPLString OGRAmigoCloudTableLayer::GetAmigoCloudType(const OGRFieldDefn &oField)
@@ -1308,6 +1305,10 @@ OGRErr OGRAmigoCloudTableLayer::RunDeferredCreationIfNecessary()
                     dfWaited += dfDelay;
                     dfDelay = std::min(2 * dfDelay, 5.0);
                 }
+                osBaseSQL.Printf(
+                    "SELECT * FROM %s",
+                    OGRAMIGOCLOUDEscapeIdentifier(osTableName).c_str());
+                osSELECTWithoutWHERE = osBaseSQL;
                 bDeferredCreation = FALSE;
                 bCreationFailed = false;
                 return OGRERR_NONE;

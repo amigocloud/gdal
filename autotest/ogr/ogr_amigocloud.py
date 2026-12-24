@@ -1081,3 +1081,23 @@ def test_ogr_amigocloud_creation_timeout(server):
             with pytest.raises(Exception, match="still not available"):
                 lyr.CreateFeature(ogr.Feature(lyr.GetLayerDefn()))
         ds.DeleteLayer(0)
+
+
+def test_ogr_amigocloud_read_created_layer(server):
+
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(4326)
+    ds = gdal.OpenEx("AMIGOCLOUD:1234", gdal.OF_VECTOR | gdal.OF_UPDATE)
+    lyr = ds.CreateLayer("new", srs, ogr.wkbPoint)
+    lyr.CreateField(ogr.FieldDefn("n", ogr.OFTInteger))
+    for i in range(3):
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f["n"] = i
+        f.SetGeometry(ogr.CreateGeometryFromWkt(f"POINT ({i} {i})"))
+        lyr.CreateFeature(f)
+    assert lyr.GetFeatureCount() == 3
+    assert lyr.GetExtent() == (0, 2, 0, 2)
+    assert [f["n"] for f in lyr] == [0, 1, 2]
+    assert lyr.GetFeature(f.GetFID())["n"] == 2
+    lyr.SetAttributeFilter("n = 1")
+    assert [f.GetGeometryRef().ExportToWkt() for f in lyr] == ["POINT (1 1)"]
