@@ -684,3 +684,19 @@ def test_ogr_amigocloud_overwrite(server):
         f["n"] = 3
         ds.GetLayer(0).CreateFeature(f)
     assert [row["n"] for row in server.rows(dataset_id)] == [3]
+
+
+def test_ogr_amigocloud_sql_method(server):
+
+    dataset_id = server.add_dataset(
+        "updated_at:string", rows=[{"updated_at": "insert"}, {"updated_at": "delete"}]
+    )
+    ds = open_dataset(dataset_id, update=True)
+    lyr = ds.GetLayer(0)
+    assert [f["updated_at"] for f in lyr] == ["insert", "delete"]
+    lyr.SetAttributeFilter("updated_at = 'delete'")
+    assert lyr.GetFeatureCount() == 1
+    assert not server.sent("POST")
+
+    ds.ExecuteSQL(f"Update dataset_{dataset_id} SET updated_at = 'x'")
+    assert [row["updated_at"] for row in server.rows(dataset_id)] == ["x", "x"]

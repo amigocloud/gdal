@@ -788,10 +788,9 @@ json_object *OGRAmigoCloudDataSource::RunSQL(const char *pszUnescapedSQL)
     CPLString osSQL;
     std::string pszAPIURL = GetAPIURL();
     osSQL = pszAPIURL + "/users/0/projects/" + CPLString(pszProjectId) + "/sql";
-    const std::string sql(pszUnescapedSQL);
-    if (cpl::contains(sql, "DELETE") || cpl::contains(sql, "delete") ||
-        cpl::contains(sql, "INSERT") || cpl::contains(sql, "insert") ||
-        cpl::contains(sql, "UPDATE") || cpl::contains(sql, "update"))
+    if (STARTS_WITH_CI(pszUnescapedSQL, "DELETE") ||
+        STARTS_WITH_CI(pszUnescapedSQL, "INSERT") ||
+        STARTS_WITH_CI(pszUnescapedSQL, "UPDATE"))
     {
         std::stringstream query;
         query << "{\"query\": \"" << OGRAMIGOCLOUDJsonEncode(pszUnescapedSQL)
