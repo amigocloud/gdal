@@ -118,6 +118,7 @@ class FakeAmigoCloud(ThreadingHTTPServer):
         self.failed_changesets = []
         self.jobs_allowed = True  # False with a project token
         self.jobs_pending = False  # True if jobs never finish
+        self.max_page_size = 1000
         self.db = sqlite3.connect(
             ":memory:", check_same_thread=False, isolation_level=None
         )
@@ -242,6 +243,7 @@ class FakeAmigoCloud(ThreadingHTTPServer):
         limit = int(params.get("limit", 100))
         if limit > 1000:
             limit = 100
+        limit = min(limit, self.max_page_size)
         offset = int(params.get("offset", 0))
         types = {}
         for dataset_id in re.findall(r"dataset_(\d+)", sql):
@@ -264,7 +266,13 @@ class FakeAmigoCloud(ThreadingHTTPServer):
                 elif column["type"] == "json" and value is not None:
                     value = json.loads(value)
                 data[-1][column["name"]] = value
-        return {"query": sql, "count": len(rows), "columns": columns, "data": data}
+        return {
+            "query": sql,
+            "count": len(rows),
+            "next": self.url if offset + limit < len(rows) else None,
+            "columns": columns,
+            "data": data,
+        }
 
     def write(self, sql):
         action = sql.split()[0].upper()
@@ -2018,3 +2026,16 @@ def test_ogr_amigocloud_project_without_list(server):
     assert ds.GetLayerCount() == 0
     with ds.ExecuteSQL("SELECT 1 AS n") as lyr:
         assert lyr.GetNextFeature()["n"] == 1
+
+
+def test_ogr_amigocloud_small_pages(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": i} for i in range(7)])
+    server.max_page_size = 3
+    ds = open_dataset(dataset_id)
+    server.requests.clear()
+    assert sorted(f["n"] for f in ds.GetLayer(0)) == list(range(7))
+    assert len([r for r in server.requests if "ORDER BY" in r[2].get("query", "")]) == 3
+    sql = f"SELECT n FROM dataset_{dataset_id} ORDER BY n"
+    with ds.ExecuteSQL(sql) as lyr:
+        assert [f["n"] for f in lyr] == list(range(7))

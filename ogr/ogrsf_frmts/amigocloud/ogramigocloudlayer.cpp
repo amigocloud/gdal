@@ -58,6 +58,7 @@ void OGRAmigoCloudLayer::ResetReading()
     poCachedObj = nullptr;
     bEOF = FALSE;
     nFetchedObjects = -1;
+    bLastPage = false;
     iNextInFetchedObjects = 0;
     iNext = 0;
 }
@@ -202,7 +203,7 @@ OGRFeature *OGRAmigoCloudLayer::GetNextRawFeature()
 
     if (iNextInFetchedObjects >= nFetchedObjects)
     {
-        if (nFetchedObjects > 0 && nFetchedObjects < nPageSize)
+        if (bLastPage)
         {
             bEOF = TRUE;
             return nullptr;
@@ -243,6 +244,8 @@ OGRFeature *OGRAmigoCloudLayer::GetNextRawFeature()
         nFetchedObjects = static_cast<decltype(nFetchedObjects)>(
             json_object_array_length(poRows));
         iNextInFetchedObjects = 0;
+        // The page can be smaller than requested without being the last one
+        bLastPage = CPL_json_object_object_get(poObj, "next") == nullptr;
     }
 
     json_object *poRows = CPL_json_object_object_get(poCachedObj, "data");

@@ -74,6 +74,7 @@ class OGRAmigoCloudLayer CPL_NON_FINAL : public OGRLayer
     GIntBig iNext;
     json_object *poCachedObj;
     int nPageSize;
+    bool bLastPage = false;  // whether the server has no more rows
 
     // amigo_id of the rows seen so far. Empty if several rows have this FID.
     std::map<GIntBig, std::string> mFIDs;
