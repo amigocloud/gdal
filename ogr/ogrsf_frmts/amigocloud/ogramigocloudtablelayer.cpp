@@ -209,6 +209,25 @@ static std::string GeometryToEWKB(const OGRGeometry *poGeom,
 }
 
 /************************************************************************/
+/*                           GetEscapedSize()                           */
+/*                                                                      */
+/*      Upper bound of the size of a string in a URL. The server        */
+/*      refuses requests of more than 4094 bytes. The columns and the   */
+/*      WHERE clause can use nMaxEscapedSize, which leaves room for     */
+/*      the rest: path, names of the table and of the key, token.       */
+/************************************************************************/
+
+constexpr size_t nMaxEscapedSize = 3400;
+
+static size_t GetEscapedSize(const std::string &osStr)
+{
+    size_t nSize = 0;
+    for (const char ch : osStr)
+        nSize += isalnum(static_cast<unsigned char>(ch)) ? 1 : 3;
+    return nSize;
+}
+
+/************************************************************************/
 /*                          GenerateAmigoId()                           */
 /*                                                                      */
 /*      Random UUID, written as 32 hexadecimal characters.              */
@@ -420,10 +439,38 @@ std::string OGRAmigoCloudTableLayer::GetColumns() const
                 ", " + OGRAMIGOCLOUDEscapeIdentifier(poFieldDefn->GetNameRef());
     }
 
-    // The server refuses URLs of more than 4094 bytes, and characters can take
-    // 3 bytes once escaped.
-    constexpr size_t nMaxSize = 1000;
-    return bIgnored && osColumns.size() <= nMaxSize ? osColumns : "*";
+    return bIgnored && GetEscapedSize(osColumns) + GetEscapedSize(osWHERE) <=
+                           nMaxEscapedSize
+               ? osColumns
+               : "*";
+}
+
+/************************************************************************/
+/*                           RunFilteredSQL()                           */
+/*                                                                      */
+/*      Run a query that uses osWHERE. ST_Intersects() fails with       */
+/*      geometry collections and some invalid geometries. One such row  */
+/*      is enough for the server to refuse the query, so if it does,    */
+/*      return nullptr without an error and set osWHERE to only test    */
+/*      the bounding box. The caller must then try again.               */
+/************************************************************************/
+
+json_object *OGRAmigoCloudTableLayer::RunFilteredSQL(const char *pszSQL,
+                                                     int nLimit)
+{
+    if (!bWhereHasIntersects)
+        return poDS->RunSQL(pszSQL, nLimit);
+
+    CPLErrorStateBackuper oErrorStateBackuper(CPLQuietErrorHandler);
+    json_object *poObj = poDS->RunSQL(pszSQL, nLimit);
+    if (poObj == nullptr)
+    {
+        CPLDebug("AMIGOCLOUD",
+                 "Query with ST_Intersects() refused, using the bounding box");
+        bIntersectsRefused = true;
+        BuildWhere();
+    }
+    return poObj;
 }
 
 /************************************************************************/
@@ -450,7 +497,12 @@ json_object *OGRAmigoCloudTableLayer::FetchNewFeatures(GIntBig)
     }
     osSQL += " ORDER BY " + osKey;
 
-    json_object *poObj = poDS->RunSQL(osSQL, nPageSize);
+    // Do not test the rows again: GDAL may not agree about shapes that only
+    // touch the filter, and the feature count would then be different.
+    bSpatialFilterDone = bWhereHasIntersects;
+    json_object *poObj = RunFilteredSQL(osSQL, nPageSize);
+    if (poObj == nullptr && bSpatialFilterDone)
+        return FetchNewFeatures(0);
     json_object *poRows =
         poObj ? CPL_json_object_object_get(poObj, "data") : nullptr;
     if (poRows != nullptr && json_object_get_type(poRows) == json_type_array &&
@@ -588,6 +640,7 @@ OGRErr OGRAmigoCloudTableLayer::ISetSpatialFilter(int iGeomField,
 
     if (InstallFilter(poGeomIn))
     {
+        bIntersectsRefused = false;
         BuildWhere();
 
         ResetReading();
@@ -1209,6 +1262,40 @@ CPLString OGRAmigoCloudTableLayer::GetSRS_SQL(const char *pszGeomCol)
 }
 
 /************************************************************************/
+/*                          GetIntersectsSQL()                          */
+/*                                                                      */
+/*      Test of the shape of the spatial filter. Return an empty string */
+/*      if the server cannot do it.                                     */
+/************************************************************************/
+
+std::string OGRAmigoCloudTableLayer::GetIntersectsSQL() const
+{
+    if (bIntersectsRefused ||
+        wkbFlatten(m_poFilterGeom->getGeometryType()) == wkbGeometryCollection)
+        return std::string();
+
+    {
+        // Also excludes rectangles without an area
+        CPLErrorStateBackuper oErrorStateBackuper(CPLQuietErrorHandler);
+        if (!m_poFilterGeom->IsValid())
+            return std::string();
+    }
+
+    const auto poGeomFieldDefn =
+        cpl::down_cast<const OGRAmigoCloudGeomFieldDefn *>(
+            poFeatureDefn->GetGeomFieldDefn(m_iGeomFieldFilter));
+    char *pszEWKB = OGRGeometryToHexEWKB(
+        m_poFilterGeom, poGeomFieldDefn->nSRID ? poGeomFieldDefn->nSRID : 4326,
+        2, 2);
+    const std::string osSQL =
+        "ST_Intersects(" +
+        OGRAMIGOCLOUDEscapeIdentifier(poGeomFieldDefn->GetNameRef()) + ", '" +
+        pszEWKB + "'::geometry)";
+    CPLFree(pszEWKB);
+    return osSQL;
+}
+
+/************************************************************************/
 /*                             BuildWhere()                             */
 /*                                                                      */
 /*      Build the WHERE statement appropriate to the current set of     */
@@ -1219,6 +1306,8 @@ void OGRAmigoCloudTableLayer::BuildWhere()
 
 {
     osWHERE = "";
+    bWhereHasIntersects = false;
+    std::string osIntersects;
 
     if (m_poFilterGeom != nullptr && m_iGeomFieldFilter >= 0 &&
         m_iGeomFieldFilter < poFeatureDefn->GetGeomFieldCount())
@@ -1245,6 +1334,7 @@ void OGRAmigoCloudTableLayer::BuildWhere()
         osWHERE.Printf("(%s && 'BOX3D(%s, %s)'::box3d)",
                        OGRAMIGOCLOUDEscapeIdentifier(osGeomColumn).c_str(),
                        szBox3D_1, szBox3D_2);
+        osIntersects = GetIntersectsSQL();
     }
 
     if (!osQuery.empty())
@@ -1252,6 +1342,17 @@ void OGRAmigoCloudTableLayer::BuildWhere()
         if (!osWHERE.empty())
             osWHERE += " AND ";
         osWHERE += osQuery;
+    }
+
+    if (!osIntersects.empty())
+    {
+        osIntersects = " AND " + osIntersects;
+        if (GetEscapedSize(osWHERE) + GetEscapedSize(osIntersects) <=
+            nMaxEscapedSize)
+        {
+            osWHERE += osIntersects;
+            bWhereHasIntersects = true;
+        }
     }
 
     if (osFIDColName.empty())
@@ -1297,14 +1398,13 @@ OGRFeature *OGRAmigoCloudTableLayer::GetFeature(GIntBig nFeatureId)
 /************************************************************************/
 /*                          CanCountOnServer()                          */
 /*                                                                      */
-/*      The spatial filter is applied to bounding boxes on the server,  */
-/*      and to the real shapes when reading. The result is the same     */
-/*      only for points in a rectangle.                                 */
+/*      If the server only tests the bounding boxes, the result is the  */
+/*      same as when reading only for points in a rectangle.            */
 /************************************************************************/
 
 bool OGRAmigoCloudTableLayer::CanCountOnServer() const
 {
-    return m_poFilterGeom == nullptr ||
+    return m_poFilterGeom == nullptr || bWhereHasIntersects ||
            (m_bFilterIsEnvelope &&
             m_iGeomFieldFilter < poFeatureDefn->GetGeomFieldCount() &&
             wkbFlatten(poFeatureDefn->GetGeomFieldDefn(m_iGeomFieldFilter)
@@ -1336,7 +1436,10 @@ GIntBig OGRAmigoCloudTableLayer::GetFeatureCount(int bForce)
         osSQL += osWHERE;
     }
 
-    json_object *poObj = poDS->RunSQL(osSQL);
+    const bool bCanTryAgain = bWhereHasIntersects;
+    json_object *poObj = RunFilteredSQL(osSQL);
+    if (poObj == nullptr && bCanTryAgain)
+        return GetFeatureCount(bForce);
     json_object *poRowObj = OGRAMIGOCLOUDGetSingleRow(poObj);
     if (poRowObj == nullptr)
     {

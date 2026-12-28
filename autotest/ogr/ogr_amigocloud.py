@@ -74,6 +74,16 @@ def sql_intersects_box(ewkb, minx, miny, maxx, maxy):
     return env[0] <= maxx and env[1] >= minx and env[2] <= maxy and env[3] >= miny
 
 
+def sql_intersects(ewkb, filter_ewkb):
+    """Like PostGIS, fails with collections and some invalid geometries"""
+    srid, name, geom = split_ewkb(ewkb)
+    filter_srid, filter_name, filter_geom = split_ewkb(filter_ewkb)
+    assert srid == filter_srid
+    assert "GEOMETRYCOLLECTION" not in (name, filter_name)
+    assert geom.IsValid() and filter_geom.IsValid()
+    return geom.Intersects(filter_geom)
+
+
 class SQLExtent:
     def __init__(self):
         self.geoms = ogr.Geometry(ogr.wkbGeometryCollection)
@@ -115,6 +125,7 @@ class FakeAmigoCloud(ThreadingHTTPServer):
         self.db.create_function("Find_SRID", 3, lambda *args: 4326)
         self.db.create_function("ST_SRID", 1, lambda g: g and split_ewkb(g)[0])
         self.db.create_function("intersects_box", 5, sql_intersects_box)
+        self.db.create_function("ST_Intersects", 2, sql_intersects)
         self.db.create_aggregate("ST_Extent", 1, SQLExtent)
         self.db.execute("CREATE TABLE spatial_ref_sys(srid, srtext)")
         for code in (4326, 32633):
@@ -214,7 +225,7 @@ class FakeAmigoCloud(ThreadingHTTPServer):
             r"(\"[^\"]+\") && 'BOX3D\((\S+) (\S+), (\S+) (\S+)\)'::box3d",
             r"intersects_box(\1, \2, \3, \4, \5)",
             sql,
-        )
+        ).replace("::geometry", "")
         try:
             return self.db.execute(sql)
         except sqlite3.Error as e:
@@ -1758,7 +1769,6 @@ def test_ogr_amigocloud_count_with_spatial_filter(server):
 
     # Triangle
     lyr.SetSpatialFilter(ogr.CreateGeometryFromWkt("POLYGON ((0 0,0 4,4 0,0 0))"))
-    assert not lyr.TestCapability(ogr.OLCFastFeatureCount)
     assert lyr.GetFeatureCount() == len(list(lyr)) == 15
 
     # The bounding box of the line intersects the rectangle, but not the line
@@ -1767,6 +1777,141 @@ def test_ogr_amigocloud_count_with_spatial_filter(server):
     lyr = ds.GetLayer(0)
     lyr.SetSpatialFilterRect(5, 1, 6, 2)
     assert lyr.GetFeatureCount() == len(list(lyr)) == 0
+
+
+TRIANGLE = "POLYGON ((0 0,0 4,4 0,0 0))"
+
+
+@pytest.mark.require_geos
+def test_ogr_amigocloud_spatial_filter_on_server(server):
+
+    points = [{"geom": ewkb(f"POINT ({x} {y})")} for x in range(5) for y in range(5)]
+    ds = open_dataset(server.add_dataset("geom:geometry:POINT", rows=points))
+    lyr = ds.GetLayer(0)
+    lyr.SetSpatialFilter(ogr.CreateGeometryFromWkt(TRIANGLE))
+    assert lyr.TestCapability(ogr.OLCFastFeatureCount)
+
+    server.requests.clear()
+    assert lyr.GetFeatureCount() == 15
+    (request,) = server.requests
+    assert "COUNT(*)" in request[2]["query"]
+    assert "ST_Intersects" in request[2]["query"]
+
+    server.requests.clear()
+    assert len(list(lyr)) == 15
+    assert "ST_Intersects" in server.requests[0][2]["query"]
+
+    # With an attribute filter
+    lyr.SetAttributeFilter("amigo_id = 'x' OR amigo_id <> 'x'")
+    assert lyr.GetFeatureCount() == len(list(lyr)) == 15
+
+    # The answer of the server is used, even if GDAL would not agree
+    server.db.create_function("ST_Intersects", 2, lambda *args: True)
+    assert lyr.GetFeatureCount() == len(list(lyr)) == 25
+
+
+@pytest.mark.require_geos
+@pytest.mark.parametrize(
+    "wkt",
+    [
+        "MULTIPOLYGON (((0 0,0 2,2 2,2 0,0 0)),((1 1,1 3,3 3,3 1,1 1)))",
+        "GEOMETRYCOLLECTION (POINT (1 1),LINESTRING (0 0,1 1))",
+    ],
+)
+def test_ogr_amigocloud_spatial_filter_refused(server, wkt):
+
+    # The refused row is on the second page
+    rows = [{"n": i, "geom": ewkb("POINT (1 1)")} for i in range(2)]
+    rows += [{"n": 2, "geom": ewkb("POINT (3 3)")}, {"n": 3, "geom": ewkb(wkt)}]
+    dataset_id = server.add_dataset("n:integer", "geom:geometry:GEOMETRY", rows=rows)
+    for i, row in enumerate(server.rows(dataset_id)):
+        server.db.execute(
+            f"UPDATE dataset_{dataset_id} SET amigo_id = ? WHERE n = ?",
+            (f"{i:032x}", row["n"]),
+        )
+    with gdal.config_option("AMIGOCLOUD_PAGE_SIZE", "2"):
+        ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+
+    # Same result as when GDAL does everything
+    local_ds = ogr.GetDriverByName("MEM").CreateDataSource("")
+    local = local_ds.CreateLayer("local")
+    for f in lyr:
+        copy = ogr.Feature(local.GetLayerDefn())
+        copy.SetGeometry(f.GetGeometryRef().Clone())
+        local.CreateFeature(copy)
+    triangle = ogr.CreateGeometryFromWkt(TRIANGLE)
+    local.SetSpatialFilter(triangle)
+    with gdal.quiet_errors():
+        expected = len(list(local))
+
+    lyr.SetSpatialFilter(triangle)
+    server.requests.clear()
+    with gdal.quiet_errors():
+        gdal.ErrorReset()
+        assert len(list(lyr)) == expected
+        assert "returned by server" not in gdal.GetLastErrorMsg()
+    used = ["ST_Intersects" in request[2]["query"] for request in server.requests]
+    assert True in used and used == sorted(used, reverse=True) and not used[-1]
+    lyr.SetSpatialFilter(None)
+    lyr.SetSpatialFilter(triangle)
+    with gdal.quiet_errors():
+        assert lyr.GetFeatureCount() == expected
+
+    # The exact filter is tried again with another filter
+    lyr.SetSpatialFilterRect(2.9, 2.9, 3.1, 3.1)
+    server.requests.clear()
+    lyr.GetNextFeature()
+    assert "ST_Intersects" in server.requests[0][2]["query"]
+
+
+@pytest.mark.require_geos
+@pytest.mark.parametrize(
+    "wkt",
+    [
+        ogr.CreateGeometryFromWkt("POINT (2 2)").Buffer(1.5, 100).ExportToWkt(),
+        "POLYGON ((0 0,4 4,4 0,0 4,0 0))",
+        "POLYGON ((2 2,2 2,2 2,2 2,2 2))",
+        "GEOMETRYCOLLECTION (POLYGON ((0 0,0 4,4 0,0 0)))",
+    ],
+    ids=["too large", "invalid", "no area", "collection"],
+)
+def test_ogr_amigocloud_spatial_filter_bounding_box_only(server, wkt):
+
+    points = [{"geom": ewkb(f"POINT ({x} {y})")} for x in range(5) for y in range(5)]
+    ds = open_dataset(server.add_dataset("geom:geometry:POINT", rows=points))
+    lyr = ds.GetLayer(0)
+    lyr.SetSpatialFilter(ogr.CreateGeometryFromWkt(wkt))
+    server.requests.clear()
+    with gdal.quiet_errors():
+        count = len(list(lyr))
+        assert 0 < count < 25
+        assert lyr.GetFeatureCount() == count
+    assert not [r for r in server.requests if "ST_Intersects" in r[2]["query"]]
+
+
+@pytest.mark.require_geos
+def test_ogr_amigocloud_spatial_filter_url_size(server):
+
+    # Each part fits in the URL, but not all of them
+    names = [f"a_column_{i}" for i in range(60)]
+    dataset_id = server.add_dataset(
+        "geom:geometry:POINT",
+        *[f"{name}:integer" for name in names],
+        rows=[{"geom": ewkb("POINT (2 2)"), names[0]: 5}],
+    )
+    ds = open_dataset(dataset_id)
+    lyr = ds.GetLayer(0)
+    lyr.SetIgnoredFields([names[-1]])
+    circle = ogr.CreateGeometryFromWkt("POINT (2 2)").Buffer(1.5, 18)
+    lyr.SetSpatialFilter(circle)
+    server.requests.clear()
+    assert [f[names[0]] for f in lyr] == [5]
+    assert "ST_Intersects" in server.requests[0][2]["query"]
+    query = "a_column_0 IN (" + ",".join(str(i) for i in range(400)) + ")"
+    lyr.SetAttributeFilter(query)
+    assert [f[names[0]] for f in lyr] == [5]
+    assert lyr.GetFeatureCount() == 1
 
 
 def test_ogr_amigocloud_ignored_fields(server):

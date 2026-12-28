@@ -275,7 +275,7 @@ OGRFeature *OGRAmigoCloudLayer::GetNextFeature()
         if (poFeature == nullptr)
             return nullptr;
 
-        if ((m_poFilterGeom == nullptr ||
+        if ((m_poFilterGeom == nullptr || bSpatialFilterDone ||
              FilterGeometry(poFeature->GetGeomFieldRef(m_iGeomFieldFilter))) &&
             (m_poAttrQuery == nullptr || m_poAttrQuery->Evaluate(poFeature)))
         {

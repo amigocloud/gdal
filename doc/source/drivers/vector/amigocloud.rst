@@ -78,8 +78,11 @@ Filtering
 ---------
 
 The driver will forward the bounding box of any spatial filter set with
-:cpp:func:`OGRLayer::SetSpatialFilter` to the server. It also makes the same
-for attribute filters set with :cpp:func:`OGRLayer::SetAttributeFilter`.
+:cpp:func:`OGRLayer::SetSpatialFilter` to the server, and its shape if it is a
+valid geometry of moderate size (up to about 90 vertices). If the server cannot
+test the shape, for example because the dataset contains geometry collections,
+GDAL does it on the features received. Attribute filters set with
+:cpp:func:`OGRLayer::SetAttributeFilter` are also forwarded to the server.
 
 Write support
 -------------

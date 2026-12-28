@@ -64,6 +64,8 @@ class OGRAmigoCloudLayer CPL_NON_FINAL : public OGRLayer
 
     OGRFeatureDefn *poFeatureDefn;
     CPLString osBaseSQL;
+    // Whether the server has tested the shape of the rows of the current page
+    bool bSpatialFilterDone = false;
     CPLString osFIDColName;
 
     int bEOF;
@@ -125,7 +127,14 @@ class OGRAmigoCloudTableLayer final : public OGRAmigoCloudLayer
 
     std::string osLastAmigoId;  // of the last row read
 
+    // Whether osWHERE tests the shape of the spatial filter, or only its
+    // bounding box
+    bool bWhereHasIntersects = false;
+    bool bIntersectsRefused = false;  // by the server, for the current filter
+
     void BuildWhere();
+    std::string GetIntersectsSQL() const;
+    json_object *RunFilteredSQL(const char *pszSQL, int nLimit = 0);
     bool CanCountOnServer() const;
     std::string GetColumns() const;
     void ReadSchema();
