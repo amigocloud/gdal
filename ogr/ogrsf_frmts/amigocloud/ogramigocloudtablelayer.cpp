@@ -255,6 +255,7 @@ OGRAmigoCloudTableLayer::OGRAmigoCloudTableLayer(
     osTableName = CPLString("dataset_") + osDatasetId;
     osName = pszName ? pszName : pszId;
     SetDescription(osName);
+    SetMetadataItem(OLMD_FID64, "YES");
     nMaxChunkSize = static_cast<size_t>(
         std::clamp(
             CPLAtof(CPLGetConfigOption("AMIGOCLOUD_MAX_CHUNK_SIZE", "15")), 0.0,

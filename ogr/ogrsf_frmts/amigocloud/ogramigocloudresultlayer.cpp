@@ -22,6 +22,7 @@ OGRAmigoCloudResultLayer::OGRAmigoCloudResultLayer(
 {
     osBaseSQL = pszRawQueryIn;
     SetDescription("result");
+    SetMetadataItem(OLMD_FID64, "YES");
     poFirstFeature = nullptr;
 }
 

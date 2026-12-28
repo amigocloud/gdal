@@ -2039,3 +2039,12 @@ def test_ogr_amigocloud_small_pages(server):
     sql = f"SELECT n FROM dataset_{dataset_id} ORDER BY n"
     with ds.ExecuteSQL(sql) as lyr:
         assert [f["n"] for f in lyr] == list(range(7))
+
+
+def test_ogr_amigocloud_fid64(server):
+
+    dataset_id = server.add_dataset("n:integer", rows=[{"n": 1}])
+    ds = open_dataset(dataset_id)
+    assert ds.GetLayer(0).GetMetadataItem("OLMD_FID64") == "YES"
+    with ds.ExecuteSQL(f"SELECT * FROM dataset_{dataset_id}") as lyr:
+        assert lyr.GetMetadataItem("OLMD_FID64") == "YES"
