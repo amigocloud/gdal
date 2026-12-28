@@ -16,7 +16,6 @@
 #include "ogrsf_frmts.h"
 
 #include "cpl_json_header.h"
-#include "cpl_hash_set.h"
 #include "cpl_http.h"
 
 #include <vector>
@@ -24,6 +23,7 @@
 
 #include <cstdlib>
 #include <functional>
+#include <map>
 
 json_object *OGRAMIGOCLOUDGetSingleRow(json_object *poObj);
 CPLString OGRAMIGOCLOUDEscapeIdentifier(const char *pszStr);
